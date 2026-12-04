@@ -43,8 +43,9 @@ export default function Login({ initialError = '' }) {
   const [devLink, setDevLink] = useState('');
   const [testCode, setTestCode] = useState('424242');
   const [verifyingOtp, setVerifyingOtp] = useState(false);
-  /* Magic link on/off testing switch (COMMENTED OUT — magic link is always on).
-     Shown only when the backend allows direct login (ALLOW_DIRECT_LOGIN).
+  /* Magic link on/off testing switch.
+     Shown only when the backend allows direct login (ALLOW_DIRECT_LOGIN=true); otherwise the
+     magic link is always on. */
   const [directLoginAllowed, setDirectLoginAllowed] = useState(false);
   const [magicLinkOn, setMagicLinkOn] = useState(true);
 
@@ -56,11 +57,6 @@ export default function Login({ initialError = '' }) {
   }, []);
 
   const useMagicLink = magicLinkOn || !directLoginAllowed;
-  */
-  // Magic link switched OFF on the website: members are signed in directly (no email).
-  // To turn it back on, restore the line below and remove the `false` one.
-  // const useMagicLink = true;
-  const useMagicLink = false;
 
   useEffect(() => {
     if (initialError) {
@@ -118,11 +114,11 @@ export default function Login({ initialError = '' }) {
 
       const data = await response.json();
 
-      // Magic link on/off switch (commented out):
-      // if (data.error === 'direct_login_disabled') {
-      //   setDirectLoginAllowed(false);
-      //   throw new Error(data.message);
-      // }
+      // Magic link on/off switch: backend turned direct login off since the page loaded.
+      if (data.error === 'direct_login_disabled') {
+        setDirectLoginAllowed(false);
+        throw new Error(data.message);
+      }
       if (data.allowed === false || response.status === 403) {
         authTrace('LOGIN_SALESFORCE_DENIED', { email: cleanEmail, message: data.message });
         throw new Error(UNAUTHORIZED_MSG);
@@ -365,10 +361,7 @@ export default function Login({ initialError = '' }) {
 
                 <h2 className="card-title">Sign in to your account</h2>
                 <p className="card-subtitle">
-                  {/* Magic link off (commented out): We'll send a secure, one-time sign-in link to your email. */}
-                  {useMagicLink
-                    ? "We'll send a secure, one-time sign-in link to your email."
-                    : 'Enter your member email address to sign in.'}
+                  We'll send a secure, one-time sign-in link to your email.
                 </p>
 
                 {error && (
@@ -399,7 +392,7 @@ export default function Login({ initialError = '' }) {
                   <ArrowRight size={18} className="arrow-icon" />
                 </button>
 
-                {/* Magic link on/off testing switch (COMMENTED OUT — magic link is always on)
+                {/* Magic link on/off testing switch (only when the backend allows direct login) */}
                 {directLoginAllowed && (
                   <label className="magic-link-toggle">
                     <span>
@@ -415,7 +408,6 @@ export default function Login({ initialError = '' }) {
                     />
                   </label>
                 )}
-                */}
 
                 <div className="secure-link-note">
                   <Mail size={16} className="note-icon" />
