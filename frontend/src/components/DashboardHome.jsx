@@ -45,6 +45,7 @@ import {
 import {
   getProratedMembershipCommitment,
   isMembershipRenewalWindowOpen,
+  getMembershipYearAction,
   isMembershipSelectionOpen,
   formatMembershipSelectionOpenDate,
 } from '../utils/portalFiscalYear';
@@ -200,6 +201,7 @@ export default function DashboardHome({
     && parseMoney(summary.outstanding) <= 0
     && parseMoney(membership.annualCommitment) > 0
     && !acceleratedRenewalDue;
+  const membershipYearAction = getMembershipYearAction(sfData);
   const showMembershipRenewal = isMembershipRenewalWindowOpen(sfData) || acceleratedRenewalDue;
   const hideCompletePaymentBox = showMembershipRenewal;
   // Salesforce OneCRM__Amount_Outstanding__c when Make returns pledges.
@@ -305,6 +307,16 @@ export default function DashboardHome({
           <BuildingSketch theme={theme} className="dash-welcome-sketch" />
         </div>
 
+        {/* Renew (no pledge for this year) or Pay (this year's pledge has a balance) — from sfData.membershipYear. */}
+        {/* Pay only once the next installment is due (e.g. on Dec 1), same as the Make Payment button. */}
+        {membershipYearAction === 'pay' && canPayNow && !acceleratedRenewalDue && (
+          <MembershipRenewalBanner
+            sfData={sfData}
+            mode="pay"
+            actionLabel="Pay Membership"
+            onRenew={handleSfMembershipPay}
+          />
+        )}
         {showMembershipRenewal && (
           <MembershipRenewalBanner
             sfData={sfData}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Headphones, Lock, Send } from 'lucide-react';
 import { showToast } from '../../utils/toast';
+import { apiUrl } from '../../config/api';
 
 const SUBJECTS = [
   'Account Access Issue',
@@ -29,16 +30,12 @@ export default function ContactSupportModal({ open, onClose, user, sfData }) {
     }
     setLoading(true);
     try {
-      const res = await fetch(`https://hook.us2.make.com/emc539ndg790is34fhglo42zaanodm2y`, {
+      // Previous (commented out): Make.com webhook — its scenario had no email module, so nothing was sent.
+      // const res = await fetch(`https://hook.us2.make.com/emc539ndg790is34fhglo42zaanodm2y`, { ... type: 'contact_support' ... });
+      const res = await fetch(apiUrl('/api/support/contact'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'contact_support',
-          name,
-          email,
-          subject,
-          message,
-        }),
+        body: JSON.stringify({ name, email, subject, message }),
       });
       if (res.ok) {
         showToast({ message: 'Your message has been sent! We\'ll get back to you soon.', type: 'success', duration: 4000 });
@@ -46,7 +43,8 @@ export default function ContactSupportModal({ open, onClose, user, sfData }) {
         setSubject('');
         onClose();
       } else {
-        throw new Error('Failed to send message.');
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || 'Failed to send message.');
       }
     } catch (err) {
       showToast({ message: err.message || 'Something went wrong. Please try again.', type: 'error' });

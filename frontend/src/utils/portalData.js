@@ -1,4 +1,4 @@
-import { isDateInPortalFiscalYear, getPortalFiscalYearRange, getPortalFiscalYearLabel, getProratedMembershipCommitment, getPortalClock, getHalfYearlySecondInstallmentDate, getRemainingMembershipMonths, getRemainingMembershipMonthsFromNextMonth } from './portalFiscalYear.js';
+import { isDateInPortalFiscalYear, isEarlyPaymentForMembershipYear, getPortalFiscalYearRange, getPortalFiscalYearLabel, getProratedMembershipCommitment, getPortalClock, getHalfYearlySecondInstallmentDate, getRemainingMembershipMonths, getRemainingMembershipMonthsFromNextMonth } from './portalFiscalYear.js';
 import { ALL_MEMBERSHIP_TIERS } from '../onboard/data/membershipTiers';
 
 export { getPortalFiscalYearLabel };
@@ -620,7 +620,11 @@ export function getPledges(sfData) {
     const catalogAnnual = resolveTierPriceFromGroup(tierName);
     if (!(catalogAnnual > 0)) return [];
     const memPaid = membershipPaidFromPayments(displayPayments);
-    const remainingMonthsOutstanding = getProratedMembershipCommitment(catalogAnnual);
+    // A membership payment on record means nothing is still owed — the catalog
+    // remaining-months amount is only a guess for members who have not paid.
+    // Previous (commented out): showed e.g. $1500 outstanding after a $1800 payment.
+    // const remainingMonthsOutstanding = getProratedMembershipCommitment(catalogAnnual);
+    const remainingMonthsOutstanding = memPaid > 0 ? 0 : getProratedMembershipCommitment(catalogAnnual);
     return [{
       id: 'membership_pledge_catalog_fallback',
       name: tierName || 'Membership',
@@ -715,7 +719,12 @@ export function getPledges(sfData) {
   // Prefer Salesforce OneCRM__Amount_Outstanding__c. If missing, remaining-months
   // catalog calc (Family $2244 in April → $935) — never the full catalog $2244.
   const remainingMonthsOutstanding = getProratedMembershipCommitment(matchedTierPrice || memCommitment);
-  const memOutstanding = sfOutstanding > 0
+  // A Salesforce membership pledge is the source of truth, including an outstanding of $0.
+  // Previous (commented out): $0 from Salesforce fell through to the catalog remaining-months guess.
+  // const memOutstanding = sfOutstanding > 0
+  //   ? sfOutstanding
+  //   : (memPaid > 0 ? 0 : remainingMonthsOutstanding);
+  const memOutstanding = explicitMemPledge
     ? sfOutstanding
     : (memPaid > 0 ? 0 : remainingMonthsOutstanding);
   // Previous (commented out): Salesforce outstanding only (no catalog remaining-months fallback)
@@ -968,18 +977,55 @@ export function getMembership(sfData) {
       const memParts = parts.filter((p) => /membership|partnership|chai/i.test(p));
       const pool = memParts.length > 0 ? memParts : parts;
 
-      let latestPart = pool[pool.length - 1];
-      let maxYear = 0;
-      for (const part of pool) {
+      // Previous (commented out): first group with the latest year won, so
+      // "Membership 26-27; Family Membership 26-27" showed "Membership 26-27".
+      // let latestPart = pool[pool.length - 1];
+      // let maxYear = 0;
+      // for (const part of pool) {
+      //   const m = part.match(/(\d{2})[-/](\d{2})/);
+      //   if (m) {
+      //     const yr = parseInt(m[2], 10);
+      //     if (yr > maxYear) {
+      //       maxYear = yr;
+      //       latestPart = part;
+      //     }
+      //   }
+      // }
+      // return formatMembershipDisplayName(latestPart);
+
+      // Latest year first; within that year prefer a group from the portal's
+      // membership list (Family, Upgraded, Chai…). The longest tier name wins, so
+      // "Single Parent Family Membership" beats "Family Membership". With no
+      // listed group, the latest-year group Salesforce has is shown as before.
+      const tierNames = ALL_MEMBERSHIP_TIERS
+        .map((tier) => String(tier.name || '').toLowerCase().trim())
+        .filter(Boolean);
+      const tierScore = (part) => {
+        const lower = part.toLowerCase();
+        return tierNames.reduce((best, name) => (
+          lower.includes(name) && name.length > best ? name.length : best
+        ), 0);
+      };
+      const yearOf = (part) => {
         const m = part.match(/(\d{2})[-/](\d{2})/);
-        if (m) {
-          const yr = parseInt(m[2], 10);
-          if (yr > maxYear) {
-            maxYear = yr;
-            latestPart = part;
-          }
+        return m ? parseInt(m[2], 10) : 0;
+      };
+
+      // Ties keep the old order: first group of the latest year, or the last
+      // group when none has a year.
+      let latestPart = pool[pool.length - 1];
+      let bestYear = -1;
+      let bestScore = -1;
+      for (const part of pool) {
+        const yr = yearOf(part);
+        const score = tierScore(part);
+        if (yr > bestYear || (yr === bestYear && score > bestScore)) {
+          bestYear = yr;
+          bestScore = score;
+          latestPart = part;
         }
       }
+      if (bestYear === 0 && bestScore === 0) latestPart = pool[pool.length - 1];
       return formatMembershipDisplayName(latestPart);
     }
 
@@ -1824,7 +1870,11 @@ export function getMembershipPaidThisYear(sfData) {
     if (/fail|declin|void|refund|cancel/i.test(String(payment.status || ''))) return sum;
     const blob = `${payment.type || ''} ${payment.subType || ''} ${payment.name || ''} ${payment.purpose || ''}`.toLowerCase();
     if (blob.includes('donation') && !blob.includes('membership')) return sum;
-    if (!isDateInPortalFiscalYear(payment.sortDate || payment.date || '')) return sum;
+    // Counts this year's payments plus ones paid early for it (e.g. August, or Sub Type "Membership 26-27").
+    // Previous (commented out): payment date in Sep–Aug only.
+    // if (!isDateInPortalFiscalYear(payment.sortDate || payment.date || '')) return sum;
+    if (!isDateInPortalFiscalYear(payment.sortDate || payment.date || '')
+      && !isEarlyPaymentForMembershipYear(payment, getPortalFiscalYearRange(getPortalClock()))) return sum;
     return sum + amount;
   }, 0);
   return Math.round(total * 100) / 100;
@@ -2028,8 +2078,11 @@ export function isPaymentWindowOpen(sfData) {
     return false;
   }
 
-  const windowOpenDate = new Date(nextDate);
-  windowOpenDate.setDate(windowOpenDate.getDate() - 30);
+  // Payment opens on the scheduled date itself (e.g. Dec 1), not before.
+  // Previous (commented out): opened 30 days early, so a Dec 1 installment was payable from Nov 1.
+  // const windowOpenDate = new Date(nextDate);
+  // windowOpenDate.setDate(windowOpenDate.getDate() - 30);
+  const windowOpenDate = new Date(nextDate.getFullYear(), nextDate.getMonth(), nextDate.getDate());
 
   if (now < windowOpenDate) {
     return false;

@@ -1416,6 +1416,9 @@ function extractPortalDataFromPayload(payload, memberDetails = {}) {
     relationships,
     payments,
     pledges,
+    // Every pledge Make returned, including fully paid ones that `pledges` leaves out —
+    // the membership-year check needs a paid "Campaign:Membership 2026-2027" pledge.
+    allPledges: rawPledgeRecords.map(normalizePledge),
     recurring,
     membership,
   };

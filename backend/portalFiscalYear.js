@@ -55,7 +55,55 @@ function formatPortalFiscalYearLabel(range = getPortalFiscalYearRange()) {
   return `${format(range.startDate)} – ${format(range.endDate)}`;
 }
 
+/**
+ * Membership year Sub Type for a date (Chabad Bedford, New York time):
+ * Sep 1 – Dec 31 → "Membership YYYY-(YYYY+1)", Jan 1 – Aug 31 → "Membership (YYYY-1)-YYYY".
+ * e.g. Nov 4, 2026 → "Membership 2026-2027"; Jul 10, 2027 → "Membership 2026-2027".
+ */
+function getMembershipSubType(referenceDate = new Date()) {
+  const nyYmd = referenceDate.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const { startYear, endYear } = getPortalFiscalYearRange(nyYmd);
+  return `Membership ${startYear}-${endYear}`;
+}
+
+/** True when text names this membership year: "2026-2027", "26-27", "2026 - 2027", "2026/2027", "2026-27". */
+function namesMembershipYear(text, startYear, endYear) {
+  const full = (y) => (String(y).length === 2 ? 2000 + Number(y) : Number(y));
+  return [...String(text || '').matchAll(/(\d{4}|\d{2})\s*[-–—/]\s*(\d{4}|\d{2})/g)]
+    .some(([, from, to]) => full(from) === startYear && full(to) === endYear);
+}
+
+/**
+ * The member's status for the current membership year, from the Salesforce pledges
+ * returned by MAKE_PAYMENTS_WEBHOOK_URL. The portal shows Renew / Pay from this alone:
+ *   pledgeFound false          → Renew Membership
+ *   pledgeFound, outstanding>0 → Pay Membership
+ *   pledgeFound, outstanding 0 → paid, nothing to show
+ */
+function getMembershipYearStatus(pledges = [], referenceDate = new Date()) {
+  const nyYmd = referenceDate.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const { startYear, endYear } = getPortalFiscalYearRange(nyYmd);
+  const money = (value) => parseFloat(String(value ?? '').replace(/[^0-9.-]/g, '')) || 0;
+  const pledge = pledges.find((p) => {
+    const blob = `${p.subType || ''} ${p.purpose || ''} ${p.name || ''}`;
+    return /membership/i.test(blob) && namesMembershipYear(blob, startYear, endYear);
+  });
+  return {
+    subType: `Membership ${startYear}-${endYear}`,
+    startYear,
+    endYear,
+    pledgeFound: Boolean(pledge),
+    pledgeId: pledge?.id || '',
+    pledgeSubType: pledge?.subType || '',
+    total: pledge ? money(pledge.total || pledge.amount) : 0,
+    paid: pledge ? money(pledge.paid) : 0,
+    outstanding: pledge ? money(pledge.outstanding) : 0,
+  };
+}
+
 module.exports = {
+  getMembershipSubType,
+  getMembershipYearStatus,
   getPortalFiscalYearRange,
   isDateInPortalFiscalYear,
   formatPortalFiscalYearLabel,

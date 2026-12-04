@@ -1,0 +1,154 @@
+/* App-only styles, loaded by native-bridge.js. They apply only inside the iOS app
+   (html.native-app), so the website is unaffected. */
+
+/* ── Scrolling ──────────────────────────────────────────────────────────────
+   The portal makes <html> and <body> scroll containers (overflow: hidden / auto,
+   and height: 100% on the login and join pages). In the iOS web view that left
+   the page stuck. Here the page grows to its full height and iOS scrolls it
+   natively, like any app screen. */
+html.native-app,
+html.native-app:has(.chabad-login-layout) {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
+
+/* `clip` stops sideways scrolling without making <body> a scroll container. */
+html.native-app body,
+html.native-app:has(.chabad-login-layout) body {
+  height: auto;
+  min-height: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
+/* The login / join layout is screen-high with overflow hidden on wide screens
+   (iPad); let it grow with its content instead of cutting it off. */
+html.native-app .chabad-login-layout {
+  height: auto;
+  min-height: 100dvh;
+  max-height: none;
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
+/* ── iPad: sign-in card ─────────────────────────────────────────────────────
+   Between 992px and 1365px the portal's two-column login gives the sign-in card
+   about a third of the width, so the email field cut off its own text. Give the
+   card a fixed, comfortable column. */
+@media (min-width: 992px) and (max-width: 1365px) {
+  html.native-app .chabad-main-content {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
+    padding: 0 48px;
+  }
+}
+
+/* ── Phones: tables become stacked cards ────────────────────────────────────
+   Instead of a table you swipe sideways, each row is a card and each cell a
+   "label · value" line. native-bridge.js copies the column titles onto the cells
+   (data-label). */
+/* `body` in the selectors outranks the portal's own table rules, which load later. */
+@media (max-width: 600px) {
+  html.native-app body .members-table,
+  html.native-app body .crm-table {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    border: 0;
+  }
+
+  html.native-app body .members-table thead,
+  html.native-app body .crm-table thead {
+    display: none;
+  }
+
+  html.native-app body .members-table tbody,
+  html.native-app body .crm-table tbody,
+  html.native-app body .members-table tr,
+  html.native-app body .crm-table tr {
+    display: block;
+    width: 100%;
+  }
+
+  html.native-app body .members-table tbody tr,
+  html.native-app body .crm-table tbody tr {
+    margin: 0 0 12px;
+    padding: 6px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-card);
+  }
+
+  html.native-app body .members-table tbody tr:last-child,
+  html.native-app body .crm-table tbody tr:last-child {
+    margin-bottom: 0;
+  }
+
+  html.native-app body .members-table td,
+  html.native-app body .crm-table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    width: auto;
+    min-width: 0;
+    padding: 9px 0;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  html.native-app body .members-table td:last-child,
+  html.native-app body .crm-table td:last-child {
+    border-bottom: 0;
+  }
+
+  html.native-app body .members-table td[data-label]::before,
+  html.native-app body .crm-table td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-align: left;
+    text-transform: uppercase;
+  }
+
+  /* Cells hold links and spans that would otherwise keep long values on one line. */
+  html.native-app body .members-table td *,
+  html.native-app body .crm-table td * {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  html.native-app body .members-table td > *,
+  html.native-app body .crm-table td > * {
+    text-align: right;
+  }
+
+  /* Panels without padding (Household): keep the cards off the panel edges. */
+  html.native-app body .section-panel--flush .crm-table-wrap {
+    padding: 12px;
+  }
+
+  /* "No payments on file" and other one-cell rows stay a centred line. */
+  html.native-app body .members-table td[colspan],
+  html.native-app body .crm-table td[colspan] {
+    display: block;
+    text-align: center;
+  }
+
+  html.native-app body .members-table td[colspan]::before,
+  html.native-app body .crm-table td[colspan]::before {
+    content: none;
+  }
+
+  html.native-app body .members-table tbody tr:has(> td[colspan]:only-child),
+  html.native-app body .crm-table tbody tr:has(> td[colspan]:only-child) {
+    border-style: dashed;
+  }
+}

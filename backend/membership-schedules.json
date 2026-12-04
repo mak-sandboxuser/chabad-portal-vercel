@@ -1,0 +1,25 @@
+{
+  "mak.sandboxuser@gmail.com": {
+    "scheduleOption": "monthly",
+    "frequency": "Monthly",
+    "installmentAmount": 150,
+    "nextChargeDate": "2027-01-01",
+    "secondChargeDate": "",
+    "remainingMonths": 9,
+    "group": "",
+    "totalCommitment": 1350,
+    "source": "member_portal",
+    "at": "2026-12-04T05:40:42.251Z"
+  },
+  "staceyblumefrankel@gmail.com": {
+    "scheduleOption": "monthly",
+    "frequency": "Monthly",
+    "installmentAmount": 94,
+    "nextChargeDate": "2026-12-01",
+    "secondChargeDate": "",
+    "remainingMonths": 9,
+    "group": "Single Membership 26-27 (Household)",
+    "totalCommitment": 1033,
+    "at": "2026-11-13T12:39:40.723Z"
+  }
+}

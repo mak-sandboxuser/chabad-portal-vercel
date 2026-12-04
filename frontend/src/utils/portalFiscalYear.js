@@ -223,23 +223,90 @@ export function isAfterAugust31(referenceDate = getPortalClock()) {
   return referenceDate.getMonth() > 7;
 }
 
+/**
+ * True when a membership payment's Sub Type names this membership year, whatever its date:
+ * "Membership 26-27" or "Membership 2026-2027" counts toward Sep 2026 – Aug 2027
+ * (e.g. paid early in August 2026).
+ */
+export function isEarlyPaymentForMembershipYear(payment = {}, range = getPortalFiscalYearRange()) {
+  const blob = `${payment.subType || ''} ${payment.name || ''} ${payment.purpose || ''} ${payment.type || ''}`.toLowerCase();
+  if (!blob.includes('membership')) return false;
+  const { startYear, endYear } = range;
+  // Any year pair: "2026-2027", "26-27", "2026 - 2027", "2026–2027", "2026/2027", "2026-27".
+  const full = (y) => (String(y).length === 2 ? 2000 + Number(y) : Number(y));
+  return [...blob.matchAll(/(\d{4}|\d{2})\s*[-–—/]\s*(\d{4}|\d{2})/g)]
+    .some(([, from, to]) => full(from) === startYear && full(to) === endYear);
+  // Previous (commented out): exact "26-27" / "2026-2027" only.
+  // return blob.includes(`${String(startYear).slice(-2)}-${String(endYear).slice(-2)}`)
+  //   || blob.includes(`${startYear}-${endYear}`);
+  // Previous (commented out): also counted any "Membership" payment made Jun 1 – Aug 31 before the year.
+  // if (blob.includes(`${String(startYear - 1).slice(-2)}-${String(startYear).slice(-2)}`)) return false;
+  // const ymd = toYmd(payment.sortDate || payment.date || '');
+  // return Boolean(ymd) && ymd >= `${startYear}-06-01` && ymd < range.startDate;
+}
+
+/**
+ * True when a Salesforce membership pledge for this year (Sub Type "Membership 2026-2027"
+ * or "Membership 26-27") is paid — fully (outstanding $0) or in part.
+ */
+function hasPaidMembershipPledgeThisYear(sfData, range) {
+  const pledges = (sfData?.financials?.pledges?.length ? sfData.financials.pledges : sfData?.pledges) || [];
+  const money = (value) => parseFloat(String(value ?? '').replace(/[^0-9.-]/g, '')) || 0;
+  return pledges.some((pledge) => {
+    if (!isEarlyPaymentForMembershipYear(pledge, range)) return false;
+    const total = money(pledge.total || pledge.amount);
+    return money(pledge.paid) > 0 || (total > 0 && money(pledge.outstanding) <= 0);
+  });
+}
+
+// Not used since renewal became pledge-based (kept for reference).
+// eslint-disable-next-line no-unused-vars
 function hasMembershipPaymentThisFiscalYear(sfData, range) {
+  if (hasPaidMembershipPledgeThisYear(sfData, range)) return true;
   const payments = [
     ...((sfData?.financials?.payments?.length ? sfData.financials.payments : null) || []),
     ...(sfData?.payments || []),
   ];
   return payments.some((payment) => {
     const ymd = toYmd(payment.sortDate || payment.date || '');
-    return Boolean(ymd) && ymd >= range.startDate && ymd <= range.endDate;
+    if (Boolean(ymd) && ymd >= range.startDate && ymd <= range.endDate) return true;
+    // Paid early (e.g. in August) for this membership year.
+    return isEarlyPaymentForMembershipYear(payment, range);
   });
+}
+
+/**
+ * What the member should do for the current membership year, from the backend's
+ * sfData.membershipYear (Salesforce pledge with Sub Type "Membership 2026-2027"):
+ *   'renew' — no pledge for this year yet
+ *   'pay'   — pledge has an outstanding balance
+ *   'none'  — pledge is paid
+ * Older backends without membershipYear: scan the pledges here (renew / none only).
+ */
+export function getMembershipYearAction(sfData, referenceDate = getPortalClock()) {
+  const status = sfData?.membershipYear;
+  if (status && typeof status.pledgeFound === 'boolean') {
+    if (!status.pledgeFound) return 'renew';
+    return Number(status.outstanding) > 0 ? 'pay' : 'none';
+  }
+  const range = getPortalFiscalYearRange(referenceDate);
+  const pledges = (sfData?.financials?.pledges?.length ? sfData.financials.pledges : sfData?.pledges) || [];
+  return pledges.some((pledge) => isEarlyPaymentForMembershipYear(pledge, range)) ? 'none' : 'renew';
 }
 
 /** True when the dashboard / membership renewal flex should show. */
 export function isMembershipRenewalWindowOpen(sfData, referenceDate = getPortalClock()) {
-  if (!isAfterAugust31(referenceDate)) return false;
+  return getMembershipYearAction(sfData, referenceDate) === 'renew';
 
-  const range = getPortalFiscalYearRange(referenceDate);
-  if (hasMembershipPaymentThisFiscalYear(sfData, range)) return false;
+  // Previous (commented out): decided in the browser from the pledge list.
+  // Renew shows unless MAKE_PAYMENTS_WEBHOOK_URL returned a pledge for this membership year.
+  // const range = getPortalFiscalYearRange(referenceDate);
+  // const pledges = (sfData?.financials?.pledges?.length ? sfData.financials.pledges : sfData?.pledges) || [];
+  // return !pledges.some((pledge) => isEarlyPaymentForMembershipYear(pledge, range));
+
+  // Previous (commented out): Sep–Dec only, hidden by any payment dated this year or a paid pledge.
+  // if (!isAfterAugust31(referenceDate)) return false;
+  // if (hasMembershipPaymentThisFiscalYear(sfData, range)) return false;
 
   // Previous (commented out): extra hide rules (group year, recent checkout, recurring)
   // const currentTag = getMembershipYearTag(referenceDate);
@@ -249,6 +316,5 @@ export function isMembershipRenewalWindowOpen(sfData, referenceDate = getPortalC
   // if (hasRecentMembershipCheckout()) return false;
   // if (membershipYearBlob(sfData).includes(currentTag)) return false;
   // if (hasActiveMembershipRecurring(sfData, currentTag)) return false;
-
-  return true;
+  // return true;
 }

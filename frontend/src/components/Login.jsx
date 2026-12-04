@@ -23,6 +23,7 @@ import {
   sendSignInMagicLink,
 } from '../utils/clerkMagicLink';
 import { showToast } from '../utils/toast';
+import { startPortalSession } from './VerifyLogin';
 
 export default function Login({ initialError = '' }) {
   /* ==========================================================================
@@ -42,6 +43,24 @@ export default function Login({ initialError = '' }) {
   const [devLink, setDevLink] = useState('');
   const [testCode, setTestCode] = useState('424242');
   const [verifyingOtp, setVerifyingOtp] = useState(false);
+  /* Magic link on/off testing switch (COMMENTED OUT — magic link is always on).
+     Shown only when the backend allows direct login (ALLOW_DIRECT_LOGIN).
+  const [directLoginAllowed, setDirectLoginAllowed] = useState(false);
+  const [magicLinkOn, setMagicLinkOn] = useState(true);
+
+  useEffect(() => {
+    fetch(apiUrl('/api/auth/login-options'))
+      .then((res) => (res.ok ? res.json() : {}))
+      .then((data) => setDirectLoginAllowed(data.directLoginAllowed === true))
+      .catch(() => setDirectLoginAllowed(false));
+  }, []);
+
+  const useMagicLink = magicLinkOn || !directLoginAllowed;
+  */
+  // Magic link switched OFF on the website: members are signed in directly (no email).
+  // To turn it back on, restore the line below and remove the `false` one.
+  // const useMagicLink = true;
+  const useMagicLink = false;
 
   useEffect(() => {
     if (initialError) {
@@ -93,17 +112,31 @@ export default function Login({ initialError = '' }) {
           'Content-Type': 'application/json',
         },
         // mode 'login' → backend emails a one-time sign-in link (no session until it is clicked).
-        body: JSON.stringify({ email: cleanEmail, mode: 'login' }),
+        // mode 'direct' → testing only, magic link switched off: session returned straight away.
+        body: JSON.stringify({ email: cleanEmail, mode: useMagicLink ? 'login' : 'direct' }),
       });
 
       const data = await response.json();
 
+      // Magic link on/off switch (commented out):
+      // if (data.error === 'direct_login_disabled') {
+      //   setDirectLoginAllowed(false);
+      //   throw new Error(data.message);
+      // }
       if (data.allowed === false || response.status === 403) {
         authTrace('LOGIN_SALESFORCE_DENIED', { email: cleanEmail, message: data.message });
         throw new Error(UNAUTHORIZED_MSG);
       }
       if (!response.ok) {
         throw new Error(data.message || 'Something went wrong. Please try again.');
+      }
+      if (!useMagicLink) {
+        if (!data.token) throw new Error('Direct login failed. Please try again.');
+        const userSession = startPortalSession(data);
+        authTrace('LOGIN_DIRECT_OK', { email: userSession.email });
+        showToast({ message: `Welcome back, ${userSession.name}!`, type: 'success' });
+        window.location.replace('/');
+        return;
       }
       // Only show "Check your email" when the backend confirms the email went out
       // (an outdated backend answered allowed:true without sending anything).
@@ -332,7 +365,10 @@ export default function Login({ initialError = '' }) {
 
                 <h2 className="card-title">Sign in to your account</h2>
                 <p className="card-subtitle">
-                  We'll send a secure, one-time sign-in link to your email.
+                  {/* Magic link off (commented out): We'll send a secure, one-time sign-in link to your email. */}
+                  {useMagicLink
+                    ? "We'll send a secure, one-time sign-in link to your email."
+                    : 'Enter your member email address to sign in.'}
                 </p>
 
                 {error && (
@@ -363,9 +399,27 @@ export default function Login({ initialError = '' }) {
                   <ArrowRight size={18} className="arrow-icon" />
                 </button>
 
+                {/* Magic link on/off testing switch (COMMENTED OUT — magic link is always on)
+                {directLoginAllowed && (
+                  <label className="magic-link-toggle">
+                    <span>
+                      <strong>Magic link: {magicLinkOn ? 'On' : 'Off'}</strong>
+                      <small>{magicLinkOn ? 'Sign-in link is emailed' : 'Testing — signs in directly, no email'}</small>
+                    </span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={magicLinkOn}
+                      onChange={(e) => setMagicLinkOn(e.target.checked)}
+                      disabled={loading}
+                    />
+                  </label>
+                )}
+                */}
+
                 <div className="secure-link-note">
                   <Mail size={16} className="note-icon" />
-                  <span>We'll email you a secure sign-in link.</span>
+                  <span>{useMagicLink ? "We'll email you a secure sign-in link." : 'Magic link off — you will be signed in directly.'}</span>
                 </div>
 
                 <div className="card-divider-line">

@@ -17,7 +17,7 @@ const {
   filterNormalizedPayments,
   extractCardsFromPayload,
 } = require('./portalDataMapper');
-const { getPortalFiscalYearRange, formatPortalFiscalYearLabel } = require('./portalFiscalYear');
+const { getPortalFiscalYearRange, formatPortalFiscalYearLabel, getMembershipSubType, getMembershipYearStatus } = require('./portalFiscalYear');
 const { validateAddFamilyMemberRequest } = require('./householdMemberRules');
 
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
@@ -87,6 +87,12 @@ const usedMagicLinkIds = new Map();
 // enabled (ALLOW_DEV_TOKENS=true in local backend/.env). Never on the live server.
 function devTokensAllowed() {
   return process.env.ALLOW_DEV_TOKENS === 'true';
+}
+
+// Testing switch on the login page: sign in as a member without the emailed link.
+// Only when ALLOW_DIRECT_LOGIN=true — otherwise anyone could log in as any member.
+function directLoginAllowed() {
+  return process.env.ALLOW_DIRECT_LOGIN === 'true';
 }
 
 function isDevToken(token) {
@@ -522,6 +528,8 @@ async function fetchFinancialsFromWebhook(webhookUrl, email, contactId, memberDe
     paymentsLimit: 100,
     sortBy: 'date',
     sortDirection: 'DESC',
+    // Current membership year: Sep–Dec → "Membership 2026-2027", Jan–Aug → "Membership 2025-2026".
+    subType: getMembershipSubType(),
   };
   // Make Custom Webhook scenarios often expose the raw body as Bundle → Collection → value.
   // Send JSON both as top-level fields and as `value` string so either mapping works.
@@ -557,6 +565,7 @@ async function fetchFinancialsFromWebhook(webhookUrl, email, contactId, memberDe
   }
   const parsed = extractPortalDataFromPayload(payload, memberDetails || {});
   console.log(`Make.com financials recurring raw for ${email}:`, JSON.stringify(payload.recurring).slice(0, 2500));
+  console.log(`Make.com financials pledges raw for ${email}:`, JSON.stringify(payload.pledges ?? payload.Pledges ?? null).slice(0, 2500), "| top-level keys:", Object.keys(payload || {}).join(","));
   console.log(`Make.com financials parsed for ${email}:`, {
     payments: parsed.payments?.length || 0,
     pledges: parsed.pledges?.length || 0,
@@ -577,6 +586,7 @@ async function fetchFinancialsFromWebhook(webhookUrl, email, contactId, memberDe
     ),
     payments: parsed.payments || [],
     pledges: parsed.pledges || [],
+    allPledges: parsed.allPledges || [],
     recurring: parsed.recurring || [],
   };
 }
@@ -1227,6 +1237,15 @@ async function buildPortalSfData(rawEmail) {
   const sfData = mergeMemberProfile(memberDetails, mergedPortalWithHousehold);
 
   sfData.membershipSchedule = getSavedMembershipSchedule(email);
+  // Renew / Pay decision for the current membership year (see getMembershipYearStatus).
+  // allPledges keeps fully paid pledges (e.g. "Campaign:Membership 2026-2027", outstanding $0).
+  // Previous (commented out): open pledges only, so a paid membership showed Renew.
+  // sfData.membershipYear = getMembershipYearStatus(mergedPortal.pledges || []);
+  const membershipPledges = financialsData?.allPledges?.length ? financialsData.allPledges : (mergedPortal.pledges || []);
+  sfData.membershipYear = getMembershipYearStatus(membershipPledges);
+  console.log(`[MEMBERSHIP-YEAR] ${email} want="${sfData.membershipYear.subType}" found=${sfData.membershipYear.pledgeFound}`
+    + ` paid=${sfData.membershipYear.paid} outstanding=${sfData.membershipYear.outstanding}`
+    + ` | pledges from Make: ${JSON.stringify(membershipPledges.map((p) => p.name || p.subType || p.purpose || '(none)'))}`);
   userSalesforceData[email] = sfData;
   return { sfData, memberDetails, portalData: mergedPortalWithHousehold };
 }
@@ -1371,7 +1390,7 @@ async function getTransporter() {
 getTransporter();
 
 // Helper function to send emails via SendGrid/Nodemailer
-async function sendEmail({ to, subject, html, text }) {
+async function sendEmail({ to, subject, html, text, replyTo }) {
   try {
     const mailer = await getTransporter();
     const fromAddress = process.env.EMAIL_FROM || '"Chabad Bedford" <info@chabadbedford.com>';
@@ -1381,6 +1400,7 @@ async function sendEmail({ to, subject, html, text }) {
       subject,
       text: text || '',
       html: html || '',
+      ...(replyTo ? { replyTo } : {}),
     });
     console.log(`[Email Sent] Message ID: ${info.messageId} to ${to}`);
     return { success: true, messageId: info.messageId };
@@ -1396,6 +1416,104 @@ app.get('/api/auth/dev-last-link', (req, res) => {
   // Local testing only — exposes the last emailed sign-in link.
   if (!devTokensAllowed()) return res.status(404).json({ error: 'Not found' });
   res.json({ link: devLastLink, emailUrl: devLastEmailUrl });
+});
+
+// Login page asks whether to show the magic-link on/off testing switch.
+app.get('/api/auth/login-options', (req, res) => {
+  res.json({ directLoginAllowed: directLoginAllowed() });
+});
+
+// Contact Support form → email to SUPPORT_EMAIL, or info@chabadbedford.com when empty, over SMTP (Reply-To = the sender).
+// Previous: the form posted to a Make.com webhook that had no email module.
+const CONTACT_LIMIT_PER_HOUR = 5;
+const contactSendsByIp = new Map();
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// SUPPORT_EMAIL (e.g. a test inbox) overrides; empty or unset → info@chabadbedford.com.
+function staffEmail() {
+  return String(process.env.SUPPORT_EMAIL || '').trim() || 'info@chabadbedford.com';
+}
+
+/**
+ * Staff alert (new registration, payment received) to staffEmail(). Fire-and-forget:
+ * never awaited by the route, so a mail problem never fails the member's action.
+ * rows: [label, value] pairs; empty values are skipped.
+ */
+function notifyStaff({ subject, heading, rows, replyTo }) {
+  const filled = rows.filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '');
+  sendEmail({
+    to: staffEmail(),
+    replyTo,
+    subject: `[Member Portal] ${subject}`,
+    text: `${heading}\n\n${filled.map(([label, value]) => `${label}: ${value}`).join('\n')}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 10px;">
+        <h2 style="color: #1e3a8a; margin-top: 0;">${escapeHtml(heading)}</h2>
+        <table style="border-collapse: collapse; width: 100%; font-size: 14px;">
+          ${filled.map(([label, value]) => `<tr><td style="padding: 6px 12px 6px 0; color: #64748b; white-space: nowrap; vertical-align: top;">${escapeHtml(label)}</td><td style="padding: 6px 0;">${escapeHtml(value)}</td></tr>`).join('')}
+        </table>
+      </div>
+    `,
+  }).then((sent) => {
+    if (!sent.success) authLog('STAFF_EMAIL_FAIL', { subject, error: sent.error });
+  });
+}
+
+app.post('/api/support/contact', async (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 200);
+  const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 254);
+  const subject = String(req.body?.subject || '').trim().slice(0, 200);
+  const message = String(req.body?.message || '').trim().slice(0, 5000);
+
+  if (!name || !subject || !message || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
+    return res.status(400).json({ error: 'invalid_input', message: 'Please fill in all required fields with a valid email.' });
+  }
+
+  const supportEmail = staffEmail();
+
+  // Behind the host's proxy req.ip is the proxy, so prefer the forwarded client address.
+  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'unknown';
+  const hourAgo = Date.now() - 60 * 60 * 1000;
+  const recent = (contactSendsByIp.get(ip) || []).filter((at) => at > hourAgo);
+  if (recent.length >= CONTACT_LIMIT_PER_HOUR) {
+    return res.status(429).json({ error: 'too_many_requests', message: 'Too many messages. Please try again later.' });
+  }
+
+  const sent = await sendEmail({
+    to: supportEmail,
+    replyTo: `"${name.replace(/["\r\n]/g, '')}" <${email}>`,
+    subject: `[Member Portal] ${subject.replace(/[\r\n]/g, ' ')} — ${name.replace(/[\r\n]/g, ' ')}`,
+    text: `New Contact Support message from the member portal\n\nName: ${name}\nEmail: ${email}\nSubject: ${subject}\n\nMessage:\n${message}\n\nReply to this email to answer ${name} directly.`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 10px;">
+        <h2 style="color: #1e3a8a; margin-top: 0;">New Contact Support message</h2>
+        <p><strong>Name:</strong> ${escapeHtml(name)}<br/>
+        <strong>Email:</strong> <a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a><br/>
+        <strong>Subject:</strong> ${escapeHtml(subject)}</p>
+        <p><strong>Message:</strong></p>
+        <p style="white-space: pre-wrap; background: #f8fafc; padding: 12px; border-radius: 8px;">${escapeHtml(message)}</p>
+        <p style="color: #64748b; font-size: 13px;">Reply to this email to answer ${escapeHtml(name)} directly.</p>
+      </div>
+    `,
+  });
+
+  if (!sent.success) {
+    authLog('CONTACT_SUPPORT_FAIL', { email, error: sent.error });
+    return res.status(502).json({ error: 'email_send_failed', message: 'We could not send your message. Please try again in a moment.' });
+  }
+
+  recent.push(Date.now());
+  contactSendsByIp.set(ip, recent);
+  authLog('CONTACT_SUPPORT_SENT', { email, subject });
+  res.json({ success: true });
 });
 
 // Endpoint to test sending a Welcome Email via SendGrid
@@ -1509,6 +1627,25 @@ app.post('/api/auth/check-member', async (req, res) => {
 
   cacheMemberLookup(emailLower, lookup.memberDetails);
   console.log(`[LOGIN DEBUG] email=${emailLower} | role=${lookup.memberDetails.role} | groups="${lookup.memberDetails.groups}"`);
+
+  // Testing only (magic link switched off on the login page): session straight away.
+  if (req.body?.mode === 'direct') {
+    if (!directLoginAllowed()) {
+      authLog('DIRECT_LOGIN_DENIED', { email: emailLower, reason: 'disabled' });
+      return res.status(403).json({
+        allowed: false,
+        error: 'direct_login_disabled',
+        message: 'Direct login is disabled. Please use the emailed sign-in link.',
+      });
+    }
+    authLog('DIRECT_LOGIN_OK', { email: emailLower, contactId: lookup.memberDetails.contactId || null });
+    return res.json({
+      allowed: true,
+      token: signSessionToken(emailLower),
+      member: lookup.memberDetails,
+      email: emailLower,
+    });
+  }
 
   // Existence checks (Join form) only learn "already registered" — no email, no token.
   if (req.body?.mode !== 'login') {
@@ -2294,12 +2431,20 @@ function enrichFinancialPayload(payload = {}) {
 
   const groupAnnualPrice = resolveMembershipGroupAnnualPrice(payload);
   const remainingMonths = Number(payload.remainingMonths) || 0;
-  // Prorated membership pledge (e.g. April–August = 5 months → 2244/12*5 = 935).
-  if (remainingMonths > 0 && remainingMonths < 12 && groupAnnualPrice > 0) {
-    pledgeAmount = Math.round((groupAnnualPrice / 12) * remainingMonths * 100) / 100;
-  } else if (!(pledgeAmount > 0) && groupAnnualPrice > 0) {
-    pledgeAmount = groupAnnualPrice;
+  // The portal already sends the prorated pledge the member saw (e.g. Family 2244/12*11 = 2057).
+  // Only fall back to the group price table when no pledge amount was sent.
+  if (!(pledgeAmount > 0) && groupAnnualPrice > 0) {
+    pledgeAmount = remainingMonths > 0 && remainingMonths < 12
+      ? Math.round((groupAnnualPrice / 12) * remainingMonths * 100) / 100
+      : groupAnnualPrice;
   }
+  // Previous (commented out): always replaced the sent pledge with a group-text guess, so a
+  // Family 2057 pledge was sent to MAKE_QUICK_PAYMENT_WEBHOOK_URL as 1430 (1560/12*11).
+  // if (remainingMonths > 0 && remainingMonths < 12 && groupAnnualPrice > 0) {
+  //   pledgeAmount = Math.round((groupAnnualPrice / 12) * remainingMonths * 100) / 100;
+  // } else if (!(pledgeAmount > 0) && groupAnnualPrice > 0) {
+  //   pledgeAmount = groupAnnualPrice;
+  // }
   // Previous (commented out): catalog annual / 12× monthly always overwrote prorated pledge to 2244
   // if (groupAnnualPrice > 0) {
   //   pledgeAmount = groupAnnualPrice;
@@ -2786,6 +2931,20 @@ async function triggerFinancialWebhook(payload, authHeader = null) {
 
   console.log('[FINANCIAL] nextChargeDate → Make/CRM:', webhookPayload.nextChargeDate, webhookPayload.OneCRM__Next_Charge_Date__c);
 
+  // MAKE_QUICK_PAYMENT_WEBHOOK_URL: membership pledges carry the membership-year Sub Type,
+  // same as MAKE_PAYMENTS_WEBHOOK_URL (Sep 1–Dec 31 → "Membership Y-(Y+1)", Jan 1–Aug 31 → "Membership (Y-1)-Y").
+  const isMembershipSubType = /membership/i.test(String(webhookPayload.subType || ''));
+  const membershipSubType = getMembershipSubType();
+  const quickPaymentPayload = isMembershipSubType
+    ? {
+      ...webhookPayload,
+      subType: membershipSubType,
+      paymentSubType: membershipSubType,
+      OneCRM__Sub_Type__c: membershipSubType,
+      Sub_Type: membershipSubType,
+    }
+    : webhookPayload;
+
   const calls = [];
   if (webhookPayload.createPayment && paymentUrl) {
     // Payment scenario: send the Stripe charge amount as the primary amount fields.
@@ -2799,7 +2958,8 @@ async function triggerFinancialWebhook(payload, authHeader = null) {
     }, 'MAKE_STRIPE_PAYMENT_WEBHOOK_URL'));
   }
   if ((enriched.createPledge || enriched.createRecurring) && pledgeRecurringUrl) {
-    calls.push(postToMakeWebhook(pledgeRecurringUrl, webhookPayload, 'MAKE_QUICK_PAYMENT_WEBHOOK_URL'));
+    // Previous (commented out): calls.push(postToMakeWebhook(pledgeRecurringUrl, webhookPayload, 'MAKE_QUICK_PAYMENT_WEBHOOK_URL'));
+    calls.push(postToMakeWebhook(pledgeRecurringUrl, quickPaymentPayload, 'MAKE_QUICK_PAYMENT_WEBHOOK_URL'));
   }
 
   // Update Membership: same MAKE_QUICK_PAYMENT payload, but OneCRM__Amount__c =
@@ -2828,7 +2988,8 @@ async function triggerFinancialWebhook(payload, authHeader = null) {
   if (webhookPayload.createPayment && !paymentUrl && pledgeRecurringUrl) {
     console.warn('[FINANCIAL] MAKE_STRIPE_PAYMENT_WEBHOOK_URL missing — sending payment fields on pledge webhook');
     if (!calls.length) {
-      calls.push(postToMakeWebhook(pledgeRecurringUrl, webhookPayload, 'MAKE_QUICK_PAYMENT_WEBHOOK_URL'));
+      // Previous (commented out): calls.push(postToMakeWebhook(pledgeRecurringUrl, webhookPayload, 'MAKE_QUICK_PAYMENT_WEBHOOK_URL'));
+      calls.push(postToMakeWebhook(pledgeRecurringUrl, quickPaymentPayload, 'MAKE_QUICK_PAYMENT_WEBHOOK_URL'));
     }
   }
 
@@ -2885,8 +3046,43 @@ async function triggerStripePaymentWebhook(payload) {
   return triggerFinancialWebhook(payload);
 }
 
+// Test account $0.50 membership charge (COMMENTED OUT — every account is charged the real amount).
+// // Test account: any membership checkout charges Stripe $0.50 (Stripe's minimum) instead of
+// // the real amount. The pledge keeps the real tier amount; the payment recorded is the $0.50 charged.
+// const TEST_MEMBERSHIP_CHARGE_EMAILS = new Set(['mak.sandboxuser@gmail.com']);
+// const TEST_MEMBERSHIP_CHARGE_AMOUNT = 0.5;
+//
+// /** Email of the signed-in session (not the request body), or '' when it cannot be verified. */
+// async function getVerifiedSessionEmail(authHeader) {
+//   if (!authHeader?.startsWith('Bearer ')) return '';
+//   const token = authHeader.split(' ')[1];
+//   try {
+//     if (isAllowedDevToken(token)) {
+//       return token.startsWith('dev:') ? token.substring(4).toLowerCase().trim() : '';
+//     }
+//     const decoded = await verifyClerkSessionToken(token);
+//     return String(decoded?.sub || decoded?.email || '').toLowerCase().trim();
+//   } catch {
+//     return '';
+//   }
+// }
+//
+// async function applyTestMembershipCharge(authHeader, body = {}) {
+//   const isMembership = String(body.subType || '').toLowerCase() === 'membership'
+//     || String(body.paymentType || '').toLowerCase() === 'membership';
+//   if (!isMembership || !(parseFloat(body.paymentAmount) > 0)) return body;
+//   const bodyEmail = String(body.email || '').toLowerCase().trim();
+//   if (!TEST_MEMBERSHIP_CHARGE_EMAILS.has(bodyEmail)) return body;
+//   const sessionEmail = await getVerifiedSessionEmail(authHeader);
+//   if (sessionEmail !== bodyEmail) return body;
+//   console.log(`[PAYMENT] test account ${bodyEmail}: membership charge ${body.paymentAmount} → ${TEST_MEMBERSHIP_CHARGE_AMOUNT}`);
+//   return { ...body, paymentAmount: TEST_MEMBERSHIP_CHARGE_AMOUNT };
+// }
+
 app.post('/api/payments/quick-payment', async (req, res) => {
   const authHeader = req.headers.authorization;
+  // Previous (commented out): test account mak.sandboxuser@gmail.com was charged $0.50
+  // const body = await applyTestMembershipCharge(authHeader, req.body || {});
   const body = req.body || {};
   const email = (body.email || '').toLowerCase();
   const pledgeAmount = parseFloat(body.pledgeAmount) || 0;
@@ -3048,6 +3244,50 @@ app.post('/api/payments/confirm-checkout', async (req, res) => {
     } finally {
       processingCheckoutSessions.delete(sessionId);
     }
+
+    // Payment received (once per checkout session — repeats return above as alreadyProcessed).
+    const paidAmount = parseFloat(payload.paymentAmount) || 0;
+    const pledgedAmount = parseFloat(payload.pledgeAmount) || 0;
+    const usd = (n) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    // Previous (commented out): card holder name from Stripe
+    // const payerName = session.customer_details?.name || '';
+    // Name = the portal member's name (Salesforce), not the card holder. Looked up in the
+    // background so the member's confirm-checkout response isn't delayed.
+    (async () => {
+      let memberName = '';
+      try {
+        const lookup = await lookupSalesforceMember(String(payload.email || userEmail).toLowerCase());
+        const d = lookup?.memberDetails || {};
+        memberName = String(d.name || [d.firstName, d.lastName].filter(Boolean).join(' ')).trim();
+      } catch (lookupErr) {
+        console.warn('[PAYMENT] staff email member lookup failed:', lookupErr.message);
+      }
+      // Only when another payment is actually due (recurring, or a balance left on the pledge).
+      const moreDue = payload.createRecurring || (pledgedAmount > 0 && paidAmount < pledgedAmount);
+      const nextPaymentDate = moreDue
+        ? String(payload.nextPaymentDate || payload.nextChargeDate || '').slice(0, 10)
+        : '';
+      notifyStaff({
+        subject: `Payment received — ${usd(paidAmount)} from ${memberName || payload.email}`,
+        heading: 'New payment received',
+        replyTo: payload.email || undefined,
+        rows: [
+          ['Name', memberName],
+          ['Email', payload.email],
+          ['Amount paid', paidAmount > 0 ? usd(paidAmount) : ''],
+          ['Pledge amount', pledgedAmount > 0 ? usd(pledgedAmount) : ''],
+          // ['Payment type', payload.paymentType],
+          // ['Sub type', payload.subType],
+          ['Billing mode', payload.createRecurring ? `Recurring (${payload.frequency})` : 'One-time'],
+          ['Payment date', payload.paymentDate],
+          ['Next payment date', nextPaymentDate],
+          // ['Memo', payload.memo],
+          // ['Salesforce Contact ID', payload.contactId],
+          // ['Salesforce Account ID', payload.accountId],
+          // ['Stripe session', sessionId],
+        ],
+      });
+    })();
 
     const message = payload.createRecurring
       ? 'Recurring billing synced to ChabadOne CRM.'
@@ -3820,6 +4060,29 @@ app.post('/api/household/add-family-member', async (req, res) => {
     }
 
     if (isOnboarding) {
+      // New registration (Join form): the primary member is created once per application.
+      if (memberType === 'primary') {
+        const memberEmail = String(body.contactEmail || body.email || '').trim().toLowerCase();
+        notifyStaff({
+          subject: `New registration — ${firstName} ${lastName}`,
+          heading: 'New member registration',
+          replyTo: memberEmail || undefined,
+          rows: [
+            ['Name', [body.salutation, firstName, lastName].filter(Boolean).join(' ')],
+            ['Email', memberEmail],
+            ['Mobile phone', body.mobilePhone],
+            ['Home phone', body.homePhone],
+            // ['Membership', body.groups],
+            ['Address', [body.street, body.city, body.state, body.postalCode, body.country].filter(Boolean).join(', ')],
+            ['Marital status', body.maritalStatus],
+            ['Hebrew name', body.hebrewName],
+            ['Occupation', body.occupation],
+            // ['Salesforce Contact ID', createdContactId],
+            ['Salesforce Account ID', createdAccountId],
+            ['Registered at', new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })],
+          ],
+        });
+      }
       return res.json({
         success: true,
         message: `${firstName} ${lastName} was added to household.`,

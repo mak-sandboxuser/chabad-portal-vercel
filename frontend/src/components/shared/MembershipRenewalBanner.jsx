@@ -3,10 +3,16 @@ import { ShieldCheck } from 'lucide-react';
 import { formatMoney, getMembership, parseMoney } from '../../utils/portalData';
 import { getProratedMembershipCommitment } from '../../utils/portalFiscalYear';
 
-export default function MembershipRenewalBanner({ sfData, onRenew, actionLabel = 'Renew Membership' }) {
+/** mode 'renew': no pledge for this membership year yet. mode 'pay': this year's pledge has a balance. */
+export default function MembershipRenewalBanner({ sfData, onRenew, actionLabel = 'Renew Membership', mode = 'renew' }) {
+  const isPay = mode === 'pay';
+  const year = sfData?.membershipYear;
+  const yearLabel = year?.startYear ? `${year.startYear}–${year.endYear}` : '';
   const membership = getMembership(sfData);
   const annual = parseMoney(membership.annualCommitment) || 0;
-  const amount = formatMoney(getProratedMembershipCommitment(annual));
+  const amount = isPay
+    ? formatMoney(Number(year?.outstanding) || 0)
+    : formatMoney(getProratedMembershipCommitment(annual));
   // Previous (commented out): banner showed the full annual commitment
   // const amount = membership.annualCommitment || formatMoney(0);
   const availableLabel = new Date().toLocaleString(undefined, {
@@ -33,9 +39,11 @@ export default function MembershipRenewalBanner({ sfData, onRenew, actionLabel =
         </div>
 
         <div className="renewed-banner-body">
-          <h2 className="renewed-banner-title">Membership Renewal</h2>
+          <h2 className="renewed-banner-title">{isPay ? 'Membership Balance' : 'Membership Renewal'}</h2>
           <p className="renewed-banner-sub">
-            Your membership year is ready to renew - {amount} - available {availableLabel}.
+            {isPay
+              ? `Your ${yearLabel ? `${yearLabel} ` : ''}membership has a balance of ${amount}.`
+              : `Your ${yearLabel ? `${yearLabel} ` : ''}membership year is ready to renew - ${amount} - available ${availableLabel}.`}
           </p>
           <div className="expired-banner-actions">
             <button
@@ -54,10 +62,10 @@ export default function MembershipRenewalBanner({ sfData, onRenew, actionLabel =
         <div className="renewed-right-divider" aria-hidden="true" />
         <div className="renewed-right-content">
           <div className="renewed-right-badge membership-renewal-right-label">
-            Renew
+            {isPay ? 'Balance' : 'Renew'}
           </div>
           <p className="renewed-right-text">
-            Continue your support for the coming membership year.
+            {isPay ? 'Complete your membership for this year.' : 'Continue your support for the coming membership year.'}
           </p>
           <span className="renewed-script-note">Thank you! ♡</span>
         </div>
