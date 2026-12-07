@@ -21,6 +21,8 @@ import {
   isCurrentMembershipPeriodPaid,
   getPledgeCommitmentAmount,
   formatMoney,
+  getPaymentCrmStatus,
+  getPaymentStatusBadgeClass,
 } from '../../utils/portalData';
 import GuestMembershipPage from './GuestMembershipPage';
 import MembershipRenewalBanner from '../shared/MembershipRenewalBanner';
@@ -606,7 +608,12 @@ export default function MembershipPage({
                         <td>{formatDisplayDate(payment.date)}</td>
                         <td>{payment.amount || payment.total || '—'}</td>
                         <td>
-                          <span className="badge badge-active">{payment.status || 'Paid'}</span>
+                          {/* Salesforce OneCRM__Status__c, same as the dashboard (e.g. Declined in red).
+                              Previous (commented out): always green, defaulted to Paid
+                              <span className="badge badge-active">{payment.status || 'Paid'}</span> */}
+                          <span className={`badge ${getPaymentStatusBadgeClass(getPaymentCrmStatus(payment))}`}>
+                            {getPaymentCrmStatus(payment) || '—'}
+                          </span>
                         </td>
                       </tr>
                     ))

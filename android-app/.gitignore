@@ -1,0 +1,27 @@
+node_modules/
+www/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# Android build output and local machine files
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/build/
+*.apk
+*.aab
+
+# Release signing: never commit
+*.jks
+*.keystore
+android/keystore.properties
+
+# Firebase (local CLI state; google-services.json is not used yet)
+.firebase/
+firebase-debug.log

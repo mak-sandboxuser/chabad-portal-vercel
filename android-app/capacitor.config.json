@@ -1,0 +1,14 @@
+{
+  "appId": "org.chabadbedford.memberportal",
+  "appName": "Chabad Bedford",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": ["checkout.stripe.com", "*.stripe.com"]
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

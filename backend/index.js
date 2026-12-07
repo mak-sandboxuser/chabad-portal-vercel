@@ -2420,9 +2420,16 @@ function toMakePaymentMethodType(value = '') {
 }
 
 function enrichFinancialPayload(payload = {}) {
-  let pledgeAmount = parseFloat(payload.pledgeAmount) || 0;
+  // Pay Membership on an existing pledge: payment only, applied to that pledge.
+  // Never creates a new pledge or a recurring plan.
+  const existingPledgeId = String(payload.existingPledgeId || '').trim();
+  let pledgeAmount = existingPledgeId ? 0 : (parseFloat(payload.pledgeAmount) || 0);
   const paymentAmount = parseFloat(payload.paymentAmount) || 0;
-  const isRecurring = payload.billingMode === 'recurring' || payload.isRecurring === 'true';
+  const isRecurring = !existingPledgeId
+    && (payload.billingMode === 'recurring' || payload.isRecurring === 'true');
+  // Previous (commented out): every membership payment could create a new pledge
+  // let pledgeAmount = parseFloat(payload.pledgeAmount) || 0;
+  // const isRecurring = payload.billingMode === 'recurring' || payload.isRecurring === 'true';
   const recurringAmount = isRecurring ? (paymentAmount || pledgeAmount) : 0;
   const frequency = payload.frequency || 'Monthly';
   const paymentDate = payload.paymentDate || new Date().toISOString().split('T')[0];
@@ -2433,7 +2440,7 @@ function enrichFinancialPayload(payload = {}) {
   const remainingMonths = Number(payload.remainingMonths) || 0;
   // The portal already sends the prorated pledge the member saw (e.g. Family 2244/12*11 = 2057).
   // Only fall back to the group price table when no pledge amount was sent.
-  if (!(pledgeAmount > 0) && groupAnnualPrice > 0) {
+  if (!existingPledgeId && !(pledgeAmount > 0) && groupAnnualPrice > 0) {
     pledgeAmount = remainingMonths > 0 && remainingMonths < 12
       ? Math.round((groupAnnualPrice / 12) * remainingMonths * 100) / 100
       : groupAnnualPrice;
@@ -2542,6 +2549,9 @@ function enrichFinancialPayload(payload = {}) {
     createPayment: paymentAmount > 0,
     createRecurring: isRecurring && recurringAmount > 0,
     paymentOnly: pledgeAmount <= 0 && paymentAmount > 0 && !isRecurring,
+    existingPledgeId,
+    pledgeId: existingPledgeId || payload.pledgeId || '',
+    applyToPledgeId: existingPledgeId,
     recurringAmount,
     frequency,
     remainingMonths,
@@ -2584,6 +2594,7 @@ function buildStripeCheckoutMetadata(payload, contactId, email) {
     isRecurring: isRecurring ? 'true' : 'false',
     paymentMethodType: payload.paymentMethodType || 'card',
     groups: payload.groups || '',
+    existingPledgeId: String(payload.existingPledgeId || ''),
   };
 }
 
@@ -2610,6 +2621,7 @@ function buildQuickPaymentPayload(body, contactId) {
     paymentMethodType: body.paymentMethodType || 'card',
     groups: body.groups || '',
     remainingMonths: Number(body.remainingMonths) || 0,
+    existingPledgeId: body.existingPledgeId || '',
   });
 }
 
@@ -2823,6 +2835,7 @@ function buildPayloadFromCheckoutSession(session) {
     groups: metadata.groups || '',
     remainingMonths,
     membershipTier: metadata.subType || metadata.groups || '',
+    existingPledgeId: metadata.existingPledgeId || '',
   });
 }
 
@@ -2948,8 +2961,10 @@ async function triggerFinancialWebhook(payload, authHeader = null) {
   const calls = [];
   if (webhookPayload.createPayment && paymentUrl) {
     // Payment scenario: send the Stripe charge amount as the primary amount fields.
+    // Membership payments carry the membership-year Sub Type too (was pledge webhook only).
+    // Previous (commented out): calls.push(postToMakeWebhook(paymentUrl, { ...webhookPayload,
     calls.push(postToMakeWebhook(paymentUrl, {
-      ...webhookPayload,
+      ...quickPaymentPayload,
       amount: paidCharge,
       OneCRM__Amount__c: paidCharge,
       paymentOnly: true,

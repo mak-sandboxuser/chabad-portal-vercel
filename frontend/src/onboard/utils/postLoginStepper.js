@@ -143,6 +143,12 @@ export function startSalesforceMembershipSchedulePayment(sfData = {}) {
         // Membership Renewal flex is showing (Sep–Dec, no payment this year).
         remainingMonths,
         proratedCommitment,
+        // Pay Membership charges this year's pledge balance (Salesforce
+        // OneCRM__Amount_Outstanding__c from MAKE_PAYMENTS_WEBHOOK_URL), e.g. $1100,
+        // not the remaining-months proration of the annual price (9 × $100 = $900).
+        outstandingBalance: Number(sfData?.membershipYear?.outstanding) > 0
+          ? Number(sfData.membershipYear.outstanding)
+          : 0,
         // Previous (commented out): Pay Membership always used the full CRM amount
         // remainingMonths: 12,
         // proratedCommitment: commitment,

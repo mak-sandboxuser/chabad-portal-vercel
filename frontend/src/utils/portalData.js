@@ -207,6 +207,58 @@ export function getPledgeCommitmentAmount(sfData) {
   return Math.round(source.reduce((sum, pledge) => sum + amountOf(pledge), 0) * 100) / 100;
 }
 
+/**
+ * Payments "Total Contributed": sum of Salesforce pledge Paid amounts
+ * (OneCRM__Amount_Paid__c from MAKE_PAYMENTS_WEBHOOK_URL), not the payment rows.
+ */
+export function getPledgePaidTotal(sfData) {
+  const pledges = (sfData?.financials?.pledges?.length ? sfData.financials.pledges : sfData?.pledges) || [];
+  return Math.round(pledges.reduce((sum, pledge) => sum + parseMoney(pledge.paid), 0) * 100) / 100;
+}
+
+/**
+ * Membership Balance banner: amount due now on this year's pledge (sfData.membershipYear).
+ * Monthly share = pledge total / months from the pledge month through August.
+ * Due now = monthly share × months from the pledge month through this month − paid,
+ * capped at the outstanding balance. E.g. $1200 pledge from September, $100 paid,
+ * December → $100 × 4 − $100 = $300.
+ */
+export function getMembershipDueNow(sfData, referenceDate = getPortalClock()) {
+  const year = sfData?.membershipYear || {};
+  const total = Number(year.total) || 0;
+  const paid = Number(year.paid) || 0;
+  const outstanding = Number(year.outstanding) || 0;
+  const empty = { due: 0, monthly: 0, monthsElapsed: 0, planMonths: 0, outstanding, pledgeId: year.pledgeId || '', startLabel: '' };
+  if (!year.pledgeFound || !(outstanding > 0) || !(total > 0) || !year.startYear) return empty;
+
+  // Plan runs from the pledge month (default September) through August of endYear.
+  const startYear = Number(year.startYear);
+  const endYear = Number(year.endYear) || startYear + 1;
+  const yearStart = startYear * 12 + 8; // September
+  const yearEnd = endYear * 12 + 7; // August
+  const pledgeMatch = /^(\d{4})-(\d{2})/.exec(String(year.date || ''));
+  let start = pledgeMatch ? Number(pledgeMatch[1]) * 12 + (Number(pledgeMatch[2]) - 1) : yearStart;
+  if (start < yearStart || start > yearEnd) start = yearStart;
+  const planMonths = yearEnd - start + 1;
+  const now = referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime()) ? referenceDate : new Date();
+  const current = now.getFullYear() * 12 + now.getMonth();
+  const monthsElapsed = Math.min(Math.max(current - start + 1, 0), planMonths);
+  const monthly = Math.round((total / planMonths) * 100) / 100;
+  const owedSoFar = Math.round((total / planMonths) * monthsElapsed * 100) / 100;
+  const due = Math.min(Math.max(Math.round((owedSoFar - paid) * 100) / 100, 0), outstanding);
+  const startDate = new Date(Math.floor(start / 12), start % 12, 1);
+  return {
+    due,
+    monthly,
+    monthsElapsed,
+    planMonths,
+    outstanding,
+    pledgeId: year.pledgeId || '',
+    startLabel: startDate.toLocaleString('en-US', { month: 'long' }),
+    currentLabel: now.toLocaleString('en-US', { month: 'long' }),
+  };
+}
+
 /** Salesforce payment status (OneCRM__Status__c) for status columns. */
 export function getPaymentCrmStatus(payment = {}) {
   return String(payment.OneCRM__Status__c || payment.crmStatus || '').trim()
@@ -1660,7 +1712,11 @@ export function getPaymentScheduleSummary(sfData) {
   } else if (scheduleKind === 'monthly') {
     // Advance displayed due date by one calendar month per membership payment.
     // (TEST: 1 minute ≈ 1 month for the pay window; date still shows next month.)
+    // Declined / failed payments don't move the schedule forward.
+    // Previous (commented out): counted every membership payment, incl. declined (Sep 3 + declined Oct 5 → Nov 1)
+    // const paidTimestamps = membershipPayments
     const paidTimestamps = membershipPayments
+      .filter((payment) => getPaymentStatusBadgeClass(getPaymentCrmStatus(payment)) !== 'badge-inactive')
       .map((payment) => parseSortableDate(payment.sortDate || payment.date))
       .filter((ts) => ts > 0)
       .sort((a, b) => a - b);
@@ -1736,6 +1792,18 @@ export function getPaymentScheduleSummary(sfData) {
   // Renewal Date always matches Next Payment date.
   const membershipRenewalDate = nextPaymentDate;
 
+  // "Scheduled:" never shows a past date. If the due date has passed (missed months), show the
+  // next scheduled charge, the 1st of next month. nextPaymentDate itself stays the real due date,
+  // so isPaymentWindowOpen still treats the overdue amount as payable now.
+  let scheduledDisplayDate = nextPaymentDate;
+  if (summary.outstanding > 0 && nextPaymentDate && scheduleKind !== 'full') {
+    const clock = getPortalClock();
+    const todayIso = toIsoDate(new Date(clock.getFullYear(), clock.getMonth(), clock.getDate()));
+    if (String(nextPaymentDate).slice(0, 10) < todayIso) {
+      scheduledDisplayDate = toIsoDate(new Date(clock.getFullYear(), clock.getMonth() + 1, 1));
+    }
+  }
+
   const balanceLabel = scheduleKind === 'monthly' ? 'Monthly Payments' : 'Net Payment';
   const balanceAmount = scheduleKind === 'full' ? summary.outstanding : scheduledAmount;
   const nextPaymentAmountValue = scheduleKind === 'full' ? summary.outstanding : scheduledAmount;
@@ -1753,11 +1821,13 @@ export function getPaymentScheduleSummary(sfData) {
     balanceAmount,
     balanceAmountDisplay: formatMoney(balanceAmount),
     nextPaymentDate,
-    nextPaymentDateDisplay: formatDisplayDateTime(nextPaymentDate),
+    // Previous (commented out): nextPaymentDateDisplay: formatDisplayDateTime(nextPaymentDate),
+    nextPaymentDateDisplay: formatDisplayDateTime(scheduledDisplayDate),
     nextPaymentAmount: nextPaymentAmountValue,
     nextPaymentAmountDisplay,
     membershipRenewalDate,
-    membershipRenewalDateDisplay: formatDisplayDateTime(membershipRenewalDate),
+    // Same date as "Scheduled:" (never in the past). Previous (commented out): formatDisplayDateTime(membershipRenewalDate)
+    membershipRenewalDateDisplay: formatDisplayDateTime(scheduledDisplayDate),
     // Inferred monthly / half-yearly wins over CRM frequency (often still "Annual").
     frequencyLabel: formatFrequencyLabel(
       scheduleKind === 'monthly'
@@ -1818,6 +1888,8 @@ function hasPaymentInCurrentMonth(sfData) {
   const month = now.getMonth();
 
   return getPayments(sfData).some((payment) => {
+    // A declined / failed payment does not cover this month.
+    if (getPaymentStatusBadgeClass(getPaymentCrmStatus(payment)) === 'badge-inactive') return false;
     const raw = payment.sortDate || payment.date || '';
     const pDate = parseLocalDate(raw);
     if (pDate) {
@@ -1835,7 +1907,9 @@ function hasPaymentOnOrAfter(sfData, date) {
   const dueDay = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
   return getPayments(sfData).some((payment) => {
-    if (/fail|declin|void|refund|cancel/i.test(String(payment.status || ''))) return false;
+    // Salesforce OneCRM__Status__c (e.g. "Declined"); payment.status alone defaulted to Paid.
+    // Previous (commented out): if (/fail|declin|void|refund|cancel/i.test(String(payment.status || ''))) return false;
+    if (getPaymentStatusBadgeClass(getPaymentCrmStatus(payment)) === 'badge-inactive') return false;
     const raw = payment.sortDate || payment.date || '';
     const pDate = parseLocalDate(raw);
     const ts = pDate ? pDate.getTime() : parseSortableDate(raw);

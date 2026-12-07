@@ -1,6 +1,6 @@
 import React from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { formatMoney, getMembership, parseMoney } from '../../utils/portalData';
+import { formatMoney, getMembership, getMembershipDueNow, parseMoney } from '../../utils/portalData';
 import { getProratedMembershipCommitment } from '../../utils/portalFiscalYear';
 
 /** mode 'renew': no pledge for this membership year yet. mode 'pay': this year's pledge has a balance. */
@@ -13,6 +13,8 @@ export default function MembershipRenewalBanner({ sfData, onRenew, actionLabel =
   const amount = isPay
     ? formatMoney(Number(year?.outstanding) || 0)
     : formatMoney(getProratedMembershipCommitment(annual));
+  // Pay: the part of the balance due by this month (e.g. Sep–Dec at $100 − $100 paid = $300).
+  const dueNow = isPay ? getMembershipDueNow(sfData) : null;
   // Previous (commented out): banner showed the full annual commitment
   // const amount = membership.annualCommitment || formatMoney(0);
   const availableLabel = new Date().toLocaleString(undefined, {
@@ -43,6 +45,9 @@ export default function MembershipRenewalBanner({ sfData, onRenew, actionLabel =
           <p className="renewed-banner-sub">
             {isPay
               ? `Your ${yearLabel ? `${yearLabel} ` : ''}membership has a balance of ${amount}.`
+                + (dueNow?.due > 0
+                  ? ` ${formatMoney(dueNow.due)} is due now (${dueNow.startLabel}–${dueNow.currentLabel}, ${formatMoney(dueNow.monthly)}/month).`
+                  : ' You are up to date for this month.')
               : `Your ${yearLabel ? `${yearLabel} ` : ''}membership year is ready to renew - ${amount} - available ${availableLabel}.`}
           </p>
           <div className="expired-banner-actions">
@@ -52,6 +57,7 @@ export default function MembershipRenewalBanner({ sfData, onRenew, actionLabel =
               onClick={onRenew}
             >
               {actionLabel}
+              {isPay && dueNow?.due > 0 ? ` · ${formatMoney(dueNow.due)}` : ''}
               {/* Previous (commented out): Renew Membership */}
             </button>
           </div>

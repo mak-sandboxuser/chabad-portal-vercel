@@ -10,6 +10,9 @@ import {
   formatDisplayDate,
   formatMoney,
   getPledgeCommitmentAmount,
+  getPledgePaidTotal,
+  getPaymentCrmStatus,
+  getPaymentStatusBadgeClass,
   getAccount,
   getFinancialSummary,
   getMembership,
@@ -205,7 +208,10 @@ export default function FinancialOverviewPage({ theme, sfData, onNavigate, onDon
             {/* Previous (commented out): {schedule.balanceLabel}  (Net Payment / Monthly Payments) */}
             <strong className="financial-big">${Number(schedule.balanceAmount || 0).toFixed(2)}</strong>
             <small className="text-warn">
-              {summary.paymentCount ? `${summary.paymentCount} payments · ${formatMoney(summary.totalContributed)} contributed` : 'No payment history yet'}
+              {/* Pledge Paid total (MAKE_PAYMENTS_WEBHOOK_URL), no payments count.
+                  Previous (commented out):
+                  {summary.paymentCount ? `${summary.paymentCount} payments · ${formatMoney(summary.totalContributed)} contributed` : 'No payment history yet'} */}
+              {getPledgePaidTotal(sfData) > 0 ? `${formatMoney(getPledgePaidTotal(sfData))} contributed` : 'No payment history yet'}
             </small>
           </div>
         </div>
@@ -275,7 +281,9 @@ export default function FinancialOverviewPage({ theme, sfData, onNavigate, onDon
                 <tr key={p.id || i}>
                   <td>{formatDisplayDate(p.date)}</td>
                   <td>{p.amount}</td>
-                  <td><span className="badge badge-active">{p.status || 'Paid'}</span></td>
+                  {/* Previous (commented out): always green, defaulted to Paid
+                  <td><span className="badge badge-active">{p.status || 'Paid'}</span></td> */}
+                  <td><span className={`badge ${getPaymentStatusBadgeClass(getPaymentCrmStatus(p))}`}>{getPaymentCrmStatus(p) || '—'}</span></td>
                 </tr>
               )) : (
                 <tr>

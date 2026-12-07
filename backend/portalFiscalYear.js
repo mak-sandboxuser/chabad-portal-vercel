@@ -98,6 +98,8 @@ function getMembershipYearStatus(pledges = [], referenceDate = new Date()) {
     total: pledge ? money(pledge.total || pledge.amount) : 0,
     paid: pledge ? money(pledge.paid) : 0,
     outstanding: pledge ? money(pledge.outstanding) : 0,
+    // Pledge date (OneCRM__Date__c): first month of the plan, for the amount due now.
+    date: pledge ? String(pledge.date || '').slice(0, 10) : '',
   };
 }
 

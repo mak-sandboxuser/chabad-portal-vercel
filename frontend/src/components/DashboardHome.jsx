@@ -34,6 +34,8 @@ import {
   getPaymentCrmStatus,
   getPaymentStatusBadgeClass,
   getPledgeCommitmentAmount,
+  getPledgePaidTotal,
+  getMembershipDueNow,
 } from '../utils/portalData';
 import {
   // markPostLoginStepperPending,
@@ -181,7 +183,10 @@ export default function DashboardHome({
   const totalContributed = formatMoney(summary.totalContributed || summary.contributed);
   const schedule = getPaymentScheduleSummary(sfData);
 
-  const contributedYtd = summary.contributedYtd || totalContributed || '$2824.00';
+  // Total Contributed: pledge Paid total from MAKE_PAYMENTS_WEBHOOK_URL, not the payment rows.
+  const contributedYtd = formatMoney(getPledgePaidTotal(sfData));
+  // Previous (commented out): sum of payment rows
+  // const contributedYtd = summary.contributedYtd || totalContributed || '$2824.00';
   const needsSfMembershipPay = needsSalesforceMembershipScheduleSetup(sfData);
   const [, setScheduleTick] = useState(0);
   useEffect(() => {
@@ -251,6 +256,27 @@ export default function DashboardHome({
     }
   };
 
+  // Membership Balance banner: pay the amount due now on the existing pledge
+  // (payment only, applied to that pledge; no new pledge, no new schedule).
+  const handlePayMembershipDue = () => {
+    const dueNow = getMembershipDueNow(sfData);
+    const amount = dueNow.due > 0 ? dueNow.due : Math.min(dueNow.monthly, dueNow.outstanding);
+    if (!(amount > 0) || !dueNow.pledgeId) {
+      showToast({ message: 'No membership payment is due right now.', type: 'info' });
+      return;
+    }
+    onDonate?.({
+      amount: amount.toFixed(2),
+      type: 'Campaign',
+      subType: 'Membership',
+      billingMode: 'one-time',
+      frequency: 'Annual',
+      existingPledgeId: dueNow.pledgeId,
+      readOnly: true,
+      memo: `Membership payment toward ${sfData?.membershipYear?.subType || 'membership'} pledge`,
+    });
+  };
+
   const handlePayClick = () => {
     if (needsSfMembershipPay) {
       handleSfMembershipPay();
@@ -314,7 +340,9 @@ export default function DashboardHome({
             sfData={sfData}
             mode="pay"
             actionLabel="Pay Membership"
-            onRenew={handleSfMembershipPay}
+            onRenew={handlePayMembershipDue}
+            // Previous (commented out): opened Contribution Schedule, which created a new pledge
+            // onRenew={handleSfMembershipPay}
           />
         )}
         {showMembershipRenewal && (
@@ -376,9 +404,10 @@ export default function DashboardHome({
                 </div>
                 <span className="dash-card-title">Total Contributed (YTD)</span>
               </div>
+              {/* Previous (commented out): payments count badge, hidden
               <span className="dash-pill-badge gold">
                 {summary.paymentCount ? `${summary.paymentCount} Payments` : 'CRM Synced'}
-              </span>
+              </span> */}
             </div>
 
             <div style={{ margin: '14px 0 6px 0' }}>

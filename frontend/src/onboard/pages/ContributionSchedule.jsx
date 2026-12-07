@@ -250,9 +250,25 @@ export default function ContributionSchedule() {
   const remainingMonths = isUpdateMembership
     ? getRemainingMembershipMonthsFromNextMonth()
     : getRemainingMembershipMonths();
-  const commitmentPrice = isUpdateMembership
-    ? Math.round((annualPrice / 12) * remainingMonths * 100) / 100
-    : getProratedMembershipCommitment(annualPrice);
+  // Pay Membership with a pledge balance: charge the outstanding amount (e.g. $1100),
+  // not the prorated annual price (e.g. 9 months × $100 = $900).
+  const outstandingBalance = isExistingMembershipPay
+    ? Number(draftMembership.outstandingBalance) || 0
+    : 0;
+  const payOutstanding = outstandingBalance > 0;
+  const commitmentPrice = payOutstanding
+    ? Math.round(outstandingBalance * 100) / 100
+    : isUpdateMembership
+      ? Math.round((annualPrice / 12) * remainingMonths * 100) / 100
+      : getProratedMembershipCommitment(annualPrice);
+  // Previous (commented out): Pay Membership always charged the prorated annual price
+  // const commitmentPrice = isUpdateMembership
+  //   ? Math.round((annualPrice / 12) * remainingMonths * 100) / 100
+  //   : getProratedMembershipCommitment(annualPrice);
+  // Monthly: the balance spread over the remaining months; otherwise annual / 12.
+  const monthlyAmount = payOutstanding && remainingMonths > 0
+    ? commitmentPrice / remainingMonths
+    : annualPrice / 12;
   // Previous (commented out): Update Membership also included the current month
   // const remainingMonths = getRemainingMembershipMonths();
   // const commitmentPrice = getProratedMembershipCommitment(annualPrice);
@@ -287,7 +303,7 @@ export default function ContributionSchedule() {
   // const assignedGroupName = selectedMembershipTier.sfGroup || selectedMembershipTier.name;
   const scheduleOptions = isUpdateMembership
     ? buildUpdateScheduleOptions(commitmentPrice, remainingMonths, annualPrice)
-    : buildScheduleOptions(commitmentPrice, remainingMonths, annualPrice);
+    : buildScheduleOptions(commitmentPrice, remainingMonths, monthlyAmount * 12);
   // Previous (commented out): Total Commitment used the full annual price
   // const scheduleOptions = buildScheduleOptions(annualPrice);
 
@@ -316,7 +332,8 @@ export default function ContributionSchedule() {
     billingMode = 'recurring';
     frequency = 'Half Yearly';
   } else if (selectedOption === 'monthly') {
-    paymentAmount = annualPrice / 12;
+    paymentAmount = monthlyAmount;
+    // Previous (commented out): paymentAmount = annualPrice / 12;
     billingMode = 'recurring';
     frequency = 'Monthly';
   }

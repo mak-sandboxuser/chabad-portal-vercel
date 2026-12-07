@@ -112,7 +112,8 @@ export default function Portal({ user, getAuthToken, onLogout }) {
       showToast({ message: GUEST_PAYMENTS_MESSAGE, type: 'error' });
       return;
     }
-    if (!isPaymentWindowOpen(sfData) && !isAcceleratedMembershipRenewalDue(sfData)) {
+    const paysExistingPledge = Boolean(presetProps?.existingPledgeId);
+    if (!paysExistingPledge && !isPaymentWindowOpen(sfData) && !isAcceleratedMembershipRenewalDue(sfData)) {
       showToast({ message: 'No payment is currently due for your billing schedule.', type: 'info' });
       return;
     }
@@ -123,6 +124,12 @@ export default function Portal({ user, getAuthToken, onLogout }) {
         defaultSubType: presetProps.subType,
         defaultBillingMode: presetProps.billingMode,
         defaultFrequency: presetProps.frequency,
+        // Membership Balance banner: payment toward the existing pledge only.
+        ...(paysExistingPledge ? {
+          existingPledgeId: presetProps.existingPledgeId,
+          readOnly: Boolean(presetProps.readOnly),
+          defaultMemo: presetProps.memo || '',
+        } : {}),
       });
     } else {
       setDonateModalProps(null);

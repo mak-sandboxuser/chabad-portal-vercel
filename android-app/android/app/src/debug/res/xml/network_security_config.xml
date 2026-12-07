@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: allow http:// to a local backend (10.0.2.2 from the emulator, or the
+     Mac's Wi-Fi IP from a phone). Release builds stay https-only. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

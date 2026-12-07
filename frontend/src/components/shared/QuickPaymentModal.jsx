@@ -3,6 +3,7 @@ import {
   X, Heart, Calendar, Gift, RefreshCw, Lock, Shield, CreditCard, Landmark
 } from 'lucide-react';
 import { fetchPortalApi } from '../../utils/portalApi';
+import { getMembershipYearTag } from '../../utils/portalFiscalYear';
 import { showToast } from '../../utils/toast';
 import { ALL_MEMBERSHIP_TIERS } from '../../onboard/data/membershipTiers';
 import { getMembership, getRecurring, getPaymentScheduleSummary, parseMoney, markRecentMembershipPayment, buildMembershipNextChargeDate, getPayments } from '../../utils/portalData';
@@ -150,6 +151,7 @@ export default function QuickPaymentModal({
   readOnly = false,
   pledgeAmount = 0,
   remainingMonths = 0,
+  existingPledgeId = '',
   theme,
   onBeforeCheckout,
 }) {
@@ -331,7 +333,9 @@ export default function QuickPaymentModal({
           subType: payloadSubType,
           membershipTier: subType,
           memo: note || dedicationName ? `${dedicationType}: ${dedicationName}. Note: ${note}` : '',
-          pledgeAmount: pledgeAmount || 0,
+          // Existing pledge: payment only, never a new pledge.
+          pledgeAmount: existingPledgeId ? 0 : (pledgeAmount || 0),
+          existingPledgeId: existingPledgeId || '',
           remainingMonths: remainingMonths || 0,
           paymentAmount: parsedAmount,
           billingMode: billingMode === 'recurring' ? 'recurring' : 'regular',
@@ -574,7 +578,10 @@ export default function QuickPaymentModal({
         }
         .qc-select {
           width: 100%;
-          padding: 8px 10px 8px 30px;
+          /* Right padding keeps text (e.g. "Membership 26-27") clear of the ▼ arrow.
+             Previous (commented out): padding: 8px 10px 8px 30px; */
+          padding: 8px 20px 8px 30px;
+          text-overflow: ellipsis;
           border: none;
           background: transparent;
           font-size: 13px;
@@ -589,6 +596,19 @@ export default function QuickPaymentModal({
         .qc-select option {
           background-color: var(--bg-main);
           color: var(--text-primary);
+        }
+        .qc-type-row {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
+          margin-bottom: 10px;
+        }
+        /* Phones: Type and Sub-Type on their own rows so the full Sub-Type fits. */
+        @media (max-width: 480px) {
+          .qc-type-row {
+            grid-template-columns: 1fr;
+            gap: 10px;
+          }
         }
         .qc-select-arrow {
           position: absolute;
@@ -826,7 +846,9 @@ export default function QuickPaymentModal({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '10px' }}>
+          {/* Previous (commented out): inline style gridTemplateColumns '1fr 1fr' — too narrow on phones for "Membership 26-27"
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '10px' }}> */}
+          <div className="qc-type-row">
             <div className="qc-field">
               <label className="qc-label">Type</label>
               <div className="qc-input-box">
@@ -857,8 +879,12 @@ export default function QuickPaymentModal({
                   style={{ paddingLeft: '30px' }}
                   disabled={readOnly}
                 >
+                  {/* Membership shows the membership year: Sep–Dec → "Membership 26-27", Jan–Aug → "Membership 25-26".
+                      Previous (commented out): <option key={st.id} value={st.id}>{st.label}</option> */}
                   {(subTypeOptions).map((st) => (
-                    <option key={st.id} value={st.id}>{st.label}</option>
+                    <option key={st.id} value={st.id}>
+                      {st.id === 'Membership' ? `Membership ${getMembershipYearTag()}` : st.label}
+                    </option>
                   ))}
                 </select>
                 <span className="qc-select-arrow" style={{ right: '8px' }}>▼</span>

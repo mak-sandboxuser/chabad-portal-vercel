@@ -4285,7 +4285,8 @@ h1, h2, h3, h4, h5, h6 {
 
 .contributions-summary-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* 3 boxes: payments count box hidden (was repeat(4, 1fr)) */
+  grid-template-columns: repeat(3, 1fr);
   gap: 14px;
 }
 

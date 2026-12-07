@@ -10,7 +10,9 @@ import {
   getPaymentHistoryDescription,
   getAccount,
   getPayments,
-  parseMoney,
+  getPledgePaidTotal,
+  getPaymentCrmStatus,
+  getPaymentStatusBadgeClass,
   getPortalFiscalYearLabel,
 } from '../../utils/portalData';
 import { getPortalFiscalYearRange } from '../../utils/portalFiscalYear';
@@ -104,7 +106,10 @@ export default function ContributionsPage({ theme, sfData, onDonate, user }) {
     [payments, datePreset, customFrom, customTo, fiscalRange.startDate, fiscalRange.endDate],
   );
 
-  const totalContributed = filteredPayments.reduce((sum, item) => sum + parseMoney(item.amount), 0);
+  // Pledge Paid total from MAKE_PAYMENTS_WEBHOOK_URL, not the sum of payment rows.
+  const totalContributed = getPledgePaidTotal(sfData);
+  // Previous (commented out): summed the filtered payment rows
+  // const totalContributed = filteredPayments.reduce((sum, item) => sum + parseMoney(item.amount), 0);
   const lastPayment = filteredPayments[0];
   const pageSize = 10;
   const totalPages = Math.max(1, Math.ceil(filteredPayments.length / pageSize));
@@ -153,15 +158,18 @@ export default function ContributionsPage({ theme, sfData, onDonate, user }) {
           {
             label: 'Total Contributed',
             value: `$${totalContributed.toFixed(2)}`,
-            sub: `${filteredPayments.length} payments this period`,
+            sub: 'Paid toward your pledges',
+            // Previous (commented out): payment count
+            // sub: `${filteredPayments.length} payments this period`,
             icon: Heart,
           },
-          {
-            label: 'Total Contributions',
-            value: String(filteredPayments.length),
-            sub: fiscalPeriodLabel,
-            icon: Calendar,
-          },
+          // Previous (commented out): payments count box, hidden
+          // {
+          //   label: 'Total Contributions',
+          //   value: String(filteredPayments.length),
+          //   sub: fiscalPeriodLabel,
+          //   icon: Calendar,
+          // },
           {
             label: 'Last Contribution',
             value: formatDisplayDate(lastPayment?.date),
@@ -276,8 +284,13 @@ export default function ContributionsPage({ theme, sfData, onDonate, user }) {
                   */}
                 </td>
                 <td>
+                  {/* Salesforce OneCRM__Status__c, same as the dashboard.
+                      Previous (commented out): green unless Pending, defaulted to Paid
                   <span className={`badge ${row.status === 'Pending' ? 'badge-pending' : 'badge-active'}`}>
                     {row.status || 'Paid'}
+                  </span> */}
+                  <span className={`badge ${getPaymentStatusBadgeClass(getPaymentCrmStatus(row))}`}>
+                    {getPaymentCrmStatus(row) || '—'}
                   </span>
                 </td>
               </tr>
