@@ -2,6 +2,7 @@
 import { App } from '@capacitor/app';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import './native-app.css';
+import './v5/v5.css';
 
 // Native side: android/app/src/main/java/org/chabadbedford/memberportal/PortalLinksPlugin.java
 // (the iOS app in the portal repo has the same plugin in PortalBridge.swift).

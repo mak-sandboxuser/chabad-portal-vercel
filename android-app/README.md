@@ -61,6 +61,7 @@ Debug builds may use `http://`. Release builds (Firebase, Play Store) allow **ht
 | `npm run android:apk` | Build a debug APK: `android/app/build/outputs/apk/debug/app-debug.apk` |
 | `npm run android:release` | Signed release APK + AAB (needs release signing, below) |
 | `npm run android:distribute` | Release APK to testers through Firebase App Distribution |
+| `npm run android:distribute:debug` | Debug APK to testers (no release key needed; signed with this Mac's debug key) |
 | `npm run android:login-link` | Sign in on the emulator using the last emailed link (magic link on) |
 
 Run `npm run android:sync` after **any** change in the portal's `frontend/`, or the app keeps the old version.
@@ -74,12 +75,41 @@ The switch shows only when the backend allows direct login (`ALLOW_DIRECT_LOGIN=
 `backend/.env`; the local one does). Against a backend that does not (the live one), the switch is
 hidden and the magic link is always on. `APP_MAGIC_LINK=on` makes the switch start at On.
 
-With `APP_MAGIC_LINK=on`, the sign-in email's link opens Chrome, not the app. On the emulator:
+### Sign-in links open the app (Android App Links)
 
-1. In the app, enter your email and tap **Continue**.
-2. Run `npm run android:login-link`.
+The emailed link `https://<portal>/verify-login?token=…` opens the app when it is installed, and the
+website otherwise. Only `/verify-login` is claimed; other portal links still open in the browser.
 
-This reads the last link from the local backend, so `backend/.env` needs `ALLOW_DEV_TOKENS=true`.
+- `android/app/src/main/AndroidManifest.xml`: `autoVerify` intent filter for the portal domain.
+- `frontend/public/.well-known/assetlinks.json` (portal repo): lists the SHA-256 of every key the
+  app is signed with. Now: this Mac's debug key. Add the release key and, on the Play Store, the
+  Play App Signing key (Play Console → App integrity). Get a key's SHA-256 with
+  `keytool -list -v -keystore <file> -alias <alias>`.
+- The domain in the manifest must be the one the backend puts in the email (`FRONTEND_URL`), and
+  `assetlinks.json` must be live there.
+
+Check on a phone: `adb shell pm get-app-links org.chabadbedford.memberportal` shows the domain as
+`verified`. Force a re-check: `adb shell pm verify-app-links --re-verify org.chabadbedford.memberportal`.
+
+Local backend (link points at `localhost`, so it cannot open the app): on the emulator, enter your
+email in the app, then run `npm run android:login-link`. This reads the last link from the local
+backend, so `backend/.env` needs `ALLOW_DEV_TOKENS=true`.
+
+## App design (v5)
+
+The app follows Figma **Chabad of Bedford → 06d · Android App v5 (Signature Motion)**. The portal's
+code still runs underneath; `vite.config.js` swaps in the app's own views from `src/v5/` at build
+time, so the website is unchanged:
+
+| Portal file | In the app |
+|---|---|
+| `components/PortalSidebar.jsx` | `src/v5/V5BottomNav.jsx`: bottom navigation bar (Home, Membership, Household, Payments, Profile) |
+| `components/Login.jsx` | Same sign-in logic; renders `src/v5/V5SignIn.jsx` (Sign In, Check Email) |
+| `components/DashboardHome.jsx` | Same balance and payment rules; renders `src/v5/V5Home.jsx` |
+
+`src/v5/v5.css` holds the Figma tokens and screen styles (app-only, under `html.native-app`).
+If someone edits those portal files so the line a swap looks for is gone, the build stops with a
+message naming `v5Screens()` in `vite.config.js`.
 
 ## Testing checklist
 

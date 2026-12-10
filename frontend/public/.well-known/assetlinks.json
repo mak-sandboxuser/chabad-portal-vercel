@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "org.chabadbedford.memberportal",
+      "sha256_cert_fingerprints": [
+        "1C:73:8D:CA:34:F8:5C:20:9F:9D:96:66:14:65:7F:81:1A:D4:E0:42:00:88:24:A8:40:61:69:DE:3D:CE:69:B0"
+      ]
+    }
+  }
+]

@@ -27,6 +27,18 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="chabadbedford" />
             </intent-filter>
+
+            <!-- Android App Links: the emailed sign-in link https://<portal>/verify-login?token=… opens the app.
+                 Verified against https://<portal>/.well-known/assetlinks.json (frontend/public/.well-known/).
+                 Only /verify-login: other portal links (Stripe returns, web pages) stay in the browser. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="church-front-6bdw.onrender.com" />
+                <data android:pathPrefix="/verify-login" />
+            </intent-filter>
         </activity>
 
         <provider

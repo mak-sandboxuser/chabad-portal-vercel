@@ -13,6 +13,7 @@
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "android:release": "npm run android:sync && cd android && ./gradlew assembleRelease bundleRelease",
     "android:distribute": "sh scripts/firebase-distribute.sh",
+    "android:distribute:debug": "sh scripts/firebase-distribute.sh --debug",
     "android:login-link": "sh scripts/open-login-link.sh"
   },
   "dependencies": {
