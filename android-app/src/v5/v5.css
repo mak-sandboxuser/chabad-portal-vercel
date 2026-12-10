@@ -594,3 +594,54 @@ html.native-app .dashboard-grid { padding: 8px 16px 32px; gap: 24px; }
 
 /* Dividers between list rows (after .v5-row, which resets its own border). */
 .v5-list > * + * { border-top: 1px solid var(--color-border-subtle); }
+
+/* ── Status screens: "Signing you in…", invalid link, portal loading / access error ── */
+html.native-app .verify-container {
+  --text-secondary: var(--color-text-secondary);
+  --text-primary: var(--color-text-primary);
+  min-height: 100dvh;
+  padding: 24px;
+  background: var(--color-bg-canvas);
+  font-family: var(--v5-font);
+  color: var(--color-text-primary);
+  text-align: center;
+}
+html.native-app .verify-container::before {
+  content: '';
+  width: 76px;
+  height: 76px;
+  margin-bottom: 24px;
+  background: url('/chabad-bedford-mark-light.png') center / contain no-repeat;
+}
+html.native-app .verify-container p { font: 400 15px/22px var(--v5-font) !important; }
+html.native-app .verify-container .spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--color-border-default);
+  border-top-color: var(--color-action-accent);
+}
+html.native-app .verify-container .submit-continue-btn,
+html.native-app .verify-container .btn-primary {
+  width: 100%;
+  max-width: 440px;
+  height: 52px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-action-primary);
+  box-shadow: none;
+  font: 600 16px/20px var(--v5-font);
+  color: var(--color-action-on-primary);
+}
+html.native-app .verify-container .login-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 24px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 16px;
+  background: var(--color-bg-surface);
+  box-shadow: var(--v5-elevation-raised);
+}
+html.native-app .verify-container .login-card h2 {
+  font: 600 22px/28px var(--v5-font-display) !important;
+  color: var(--color-status-danger) !important;
+}

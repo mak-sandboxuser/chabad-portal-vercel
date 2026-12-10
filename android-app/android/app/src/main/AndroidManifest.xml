@@ -36,7 +36,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
-                <data android:host="church-front-6bdw.onrender.com" />
+                <data android:host="chabad-frontend.vercel.app" />
                 <data android:pathPrefix="/verify-login" />
             </intent-filter>
         </activity>

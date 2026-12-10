@@ -3,6 +3,7 @@ import { App } from '@capacitor/app';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import './native-app.css';
 import './v5/v5.css';
+import { playLaunch } from './v5/launch.js';
 
 // Native side: android/app/src/main/java/org/chabadbedford/memberportal/PortalLinksPlugin.java
 // (the iOS app in the portal repo has the same plugin in PortalBridge.swift).
@@ -174,6 +175,8 @@ function keepCookiesInLocalStorage() {
 }
 
 if (Capacitor.isNativePlatform()) {
+  // v5 launch animation (once per app start), over the portal while it loads.
+  playLaunch();
   keepCookiesInLocalStorage();
 
   // Turns on the app-only styles in native-app.css.

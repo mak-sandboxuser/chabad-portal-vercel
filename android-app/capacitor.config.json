@@ -4,11 +4,15 @@
   "webDir": "www",
   "server": {
     "androidScheme": "https",
-    "allowNavigation": ["checkout.stripe.com", "*.stripe.com"]
+    "allowNavigation": [
+      "checkout.stripe.com",
+      "*.stripe.com"
+    ]
   },
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
     }
-  }
+  },
+  "backgroundColor": "#001b3d"
 }

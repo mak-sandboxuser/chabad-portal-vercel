@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v5 launch background (Figma color/bg/brand). -->
+    <color name="v5_launch_navy">#001B3D</color>
+</resources>

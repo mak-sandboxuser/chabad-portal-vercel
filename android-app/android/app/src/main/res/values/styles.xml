@@ -16,7 +16,12 @@
     </style>
 
 
+    <!-- v5 launch: plain navy system splash (Figma "Launch v5 · 1"); the animated launch
+         (src/v5/launch.js) plays in the app as soon as the page loads. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/v5_launch_navy</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/v5_splash_blank</item>
+        <item name="android:windowBackground">@color/v5_launch_navy</item>
+        <item name="android:background">@color/v5_launch_navy</item>
     </style>
 </resources>
