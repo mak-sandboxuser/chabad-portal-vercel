@@ -226,7 +226,12 @@ async function lookupSalesforceMember(email) {
       || (typeof payload?.found === 'string' && payload.found.toLowerCase() === 'false')
       || /"found"\s*:\s*false/i.test(makeText);
 
-    if (foundFalse || !foundFlag) {
+    if (!foundFlag && !foundFalse) {
+      // Make answered without a result (e.g. "Accepted" while the scenario is busy or timed out).
+      console.warn(`Make.com member check gave no result for ${emailLower} — treating as a failed check`);
+      return { found: false, error: 'membership_check_failed' };
+    }
+    if (foundFalse) {
       return { found: false, error: 'unauthorized_member' };
     }
 
@@ -561,7 +566,7 @@ async function fetchFinancialsFromWebhook(webhookUrl, email, contactId, memberDe
       + 'Webhook must return JSON (e.g. Salesforce { totalSize, records }). '
       + `Raw response: ${JSON.stringify(text.slice(0, 200))}`,
     );
-    return { fromSalesforce: false, payments: [], pledges: [], recurring: [] };
+    return null;
   }
   const parsed = extractPortalDataFromPayload(payload, memberDetails || {});
   console.log(`Make.com financials recurring raw for ${email}:`, JSON.stringify(payload.recurring).slice(0, 2500));
@@ -599,7 +604,7 @@ async function lookupSalesforcePayments(email, contactId, memberDetails = null) 
 
   try {
     let result = await fetchFinancialsFromWebhook(webhookUrl, email, contactId, memberDetails);
-    if (!result) return { fromSalesforce: false, payments: [], pledges: [], recurring: [] };
+    if (!result) return { failed: true, fromSalesforce: false, payments: [], pledges: [], recurring: [] };
 
     const hasAny = result.payments.length || result.pledges.length || result.recurring.length;
     if (result.fromSalesforce && !hasAny) {
@@ -614,7 +619,7 @@ async function lookupSalesforcePayments(email, contactId, memberDetails = null) 
     return result;
   } catch (err) {
     console.error(`Error calling Make.com financials webhook for ${email}:`, err);
-    return { fromSalesforce: false, payments: [], pledges: [], recurring: [] };
+    return { failed: true, fromSalesforce: false, payments: [], pledges: [], recurring: [] };
   }
 }
 
@@ -1040,6 +1045,7 @@ async function lookupSalesforcePortalData(email, contactId, memberDetails = null
   const fallback = extractPortalDataFromPayload(null, memberDetails || {});
   return {
     ...fallback,
+    failed: true,
     contacts: mergeContactsList(fallback.contacts, cachedContacts),
   };
 }
@@ -1187,16 +1193,35 @@ function saveMembershipSchedule(email = '', schedule = {}) {
   if (userSalesforceData[key]) userSalesforceData[key].membershipSchedule = schedule;
 }
 
+// Last complete dashboard result per email. When a Make.com call fails (busy scenario,
+// timeout, "Accepted" instead of JSON), we serve this instead of an empty profile, which
+// made members briefly look like non-members ("You're Not a Member Yet") until the next good call.
+const lastGoodPortalResult = new Map(); // email -> { sfData, memberDetails, portalData }
+
 async function buildPortalSfData(rawEmail) {
   const email = cleanEmailForSalesforce(rawEmail);
+  const lastGood = lastGoodPortalResult.get(email);
   const lookup = await lookupSalesforceMember(email);
   if (!lookup.found) {
+    if (lookup.error === 'membership_check_failed') {
+      if (lastGood) {
+        console.warn(`[PORTAL] member check failed for ${email} — serving last good data`);
+        return { ...lastGood, stale: true };
+      }
+      return { error: 'membership_check_failed', lookup };
+    }
     return { error: 'unauthorized_member', lookup };
   }
 
   const memberDetails = lookup.memberDetails;
   const portalData = await lookupSalesforcePortalData(email, memberDetails.contactId, memberDetails);
   const financialsData = await lookupSalesforcePayments(email, memberDetails.contactId, memberDetails);
+  if ((portalData.failed || financialsData.failed) && lastGood) {
+    console.warn(`[PORTAL] Make.com ${portalData.failed ? 'portal' : 'financials'} data failed for ${email} — serving last good data`);
+    // Drop the cached member lookup too, so the next request fetches everything fresh.
+    clearMemberLookupCache(email);
+    return { ...lastGood, stale: true };
+  }
 
   const financialsFetched = Array.isArray(financialsData?.payments);
   const mergedPortal = {
@@ -1247,7 +1272,11 @@ async function buildPortalSfData(rawEmail) {
     + ` paid=${sfData.membershipYear.paid} outstanding=${sfData.membershipYear.outstanding}`
     + ` | pledges from Make: ${JSON.stringify(membershipPledges.map((p) => p.name || p.subType || p.purpose || '(none)'))}`);
   userSalesforceData[email] = sfData;
-  return { sfData, memberDetails, portalData: mergedPortalWithHousehold };
+  const result = { sfData, memberDetails, portalData: mergedPortalWithHousehold };
+  if (!portalData.failed && !financialsData.failed) {
+    lastGoodPortalResult.set(email, result);
+  }
+  return result;
 }
 
 async function resolveAuthedEmail(token) {
@@ -1779,6 +1808,10 @@ app.get('/api/portal/dashboard', async (req, res) => {
 
   try {
     const result = await buildPortalSfData(email);
+    if (result.error === 'membership_check_failed') {
+      authLog('DASHBOARD_UNAVAILABLE', { email, reason: 'membership_check_failed' });
+      return res.status(503).json({ error: 'Could not load your membership right now. Please try again in a moment.' });
+    }
     if (result.error) {
       authLog('DASHBOARD_DENIED', { email, reason: 'not_in_salesforce' });
       return res.status(403).json({
